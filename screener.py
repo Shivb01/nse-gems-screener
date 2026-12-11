@@ -16,19 +16,32 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def get_all_nse_symbols():
-    """Download the official NSE equity list (EQUITY_L.csv)."""
-    url = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
-    headers = {"User-Agent": "Mozilla/5.0"}
-    resp = requests.get(url, headers=headers, timeout=30)
-    resp.raise_for_status()
-    df = pd.read_csv(io.StringIO(resp.text))
-    df.columns = [c.strip().upper() for c in df.columns]
-    # Keep only standard EQ series stocks
-    if "SERIES" in df.columns:
-        df = df[df["SERIES"].str.strip() == "EQ"]
-    symbols = [f"{s.strip()}.NS" for s in df["SYMBOL"].dropna().unique()]
-    print(f"Loaded {len(symbols)} NSE EQ symbols.")
-    return symbols
+    """Download the official NSE equity list with browser headers + backup URL."""
+    urls = [
+        "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
+        "https://archives.nseindia.com/content/equities/EQUITY_L.csv",
+    ]
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/csv,text/html,application/xhtml+xml,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://www.nseindia.com/",
+    }
+    for url in urls:
+        try:
+            resp = requests.get(url, headers=headers, timeout=30)
+            resp.raise_for_status()
+            df = pd.read_csv(io.StringIO(resp.text))
+            df.columns = [c.strip().upper() for c in df.columns]
+            if "SERIES" in df.columns:
+                df = df[df["SERIES"].str.strip() == "EQ"]
+            symbols = [f"{s.strip()}.NS" for s in df["SYMBOL"].dropna().unique()]
+            if len(symbols) > 500:
+                print(f"Loaded {len(symbols)} NSE EQ symbols.")
+                return symbols
+        except Exception as e:
+            print(f"Source failed ({url}): {e}")
+    raise RuntimeError("Could not download NSE equity symbol list.")
 
 
 def calc_rsi(series, period=14):
@@ -48,7 +61,7 @@ def resample_ohlc(df, rule):
     return df.resample(rule).agg(agg).dropna()
 
 
-def format_candles(df, limit=180):
+def format_candles(df, limit=450):
     """Convert OHLC dataframe into Lightweight Charts JSON format."""
     sub = df.tail(limit)
     out = []
@@ -63,8 +76,72 @@ def format_candles(df, limit=180):
     return out
 
 
+def calc_growth(curr, base):
+    """Compute % growth safely; flag loss-to-profit turnarounds."""
+    if pd.isna(curr) or pd.isna(base):
+        return None
+    if base <= 0:
+        return "Turnaround" if curr > 0 else None
+    return round(((curr - base) / abs(base)) * 100, 1)
+
+
+def extract_quarterly_metrics(ticker_obj):
+    """Extract EPS growth, Revenue growth, and Net Margin % for the past 3 quarters."""
+    try:
+        q_df = ticker_obj.quarterly_income_stmt
+        if q_df is None or q_df.empty:
+            return []
+
+        cols = sorted(list(q_df.columns), reverse=True)
+        q_df = q_df[cols]
+
+        def get_row(candidates):
+            for name in candidates:
+                if name in q_df.index:
+                    return pd.to_numeric(q_df.loc[name], errors="coerce")
+            return None
+
+        rev_s = get_row(["Total Revenue", "Operating Revenue"])
+        ni_s = get_row(["Net Income", "Net Income Common Stockholders", "Net Income Continuous Operations"])
+        eps_s = get_row(["Diluted EPS", "Basic EPS"])
+
+        out = []
+        n_cols = len(cols)
+        for i in range(min(3, n_cols)):
+            q_label = pd.Timestamp(cols[i]).strftime("%b '%y")
+
+            # Net Margin % = Net Income / Total Revenue
+            net_margin = None
+            if rev_s is not None and ni_s is not None:
+                r_val, ni_val = rev_s.iloc[i], ni_s.iloc[i]
+                if pd.notna(r_val) and pd.notna(ni_val) and r_val > 0:
+                    net_margin = round((ni_val / r_val) * 100, 1)
+
+            # Prefer YoY (4 quarters back); fallback to QoQ (1 quarter back) if history < 5 qtrs
+            if i + 4 < n_cols:
+                cmp_idx, basis = i + 4, "YoY"
+            elif i + 1 < n_cols:
+                cmp_idx, basis = i + 1, "QoQ"
+            else:
+                cmp_idx, basis = None, None
+
+            rev_g = calc_growth(rev_s.iloc[i], rev_s.iloc[cmp_idx]) if (rev_s is not None and cmp_idx is not None) else None
+            eps_g = calc_growth(eps_s.iloc[i], eps_s.iloc[cmp_idx]) if (eps_s is not None and cmp_idx is not None) else None
+
+            out.append({
+                "q": q_label,
+                "basis": basis,
+                "eps_g": eps_g,
+                "rev_g": rev_g,
+                "margin": net_margin,
+            })
+        return out
+    except Exception:
+        return []
+
+
 def fetch_fundamentals(ticker_ns):
-    """Pull fundamental metrics for a single passing stock via yfinance."""
+    """Pull fundamental metrics + past 3 quarters for a passing stock via yfinance."""
     try:
         t = yf.Ticker(ticker_ns)
         info = t.info or {}
@@ -72,13 +149,11 @@ def fetch_fundamentals(ticker_ns):
         mcap_inr = info.get("marketCap")
         if not mcap_inr:
             return None
-        mcap_cr = mcap_inr / 1e7  # Convert INR to Crores
+        mcap_cr = mcap_inr / 1e7
 
-        # Apply Market Cap gate (₹500 Cr – ₹20,000 Cr)
         if not (MIN_MCAP_CR <= mcap_cr <= MAX_MCAP_CR):
             return None
 
-        # Use ROE / ROA proxy for ROCE if direct ROCE is unavailable
         roce = info.get("returnOnEquity")
         if roce is not None:
             roce = round(roce * 100, 2)
@@ -90,6 +165,7 @@ def fetch_fundamentals(ticker_ns):
         pe = info.get("trailingPE")
         rev_growth = info.get("revenueGrowth")
         de = info.get("debtToEquity")
+        quarters = extract_quarterly_metrics(t)
 
         return {
             "name": info.get("shortName") or ticker_ns.replace(".NS", ""),
@@ -100,7 +176,8 @@ def fetch_fundamentals(ticker_ns):
             "ps": round(ps, 2) if ps and ps > 0 else None,
             "sales_growth": round(rev_growth * 100, 2) if rev_growth is not None else None,
             "pe": round(pe, 2) if pe and pe > 0 else None,
-            "de": round(de / 100, 2) if de is not None else None,  # yfinance returns %
+            "de": round(de / 100, 2) if de is not None else None,
+            "quarters": quarters,
         }
     except Exception:
         return None
@@ -112,7 +189,6 @@ def score_and_rank(records):
         return []
     df = pd.DataFrame(records)
 
-    # 0–100 percentile ranks; missing values get neutral 50.0
     p_pb = ((1 - df["pb"].rank(pct=True)) * 100).fillna(50.0)
     p_roce = (df["roce"].rank(pct=True) * 100).fillna(50.0)
     p_ps = ((1 - df["ps"].rank(pct=True)) * 100).fillna(50.0)
@@ -139,18 +215,17 @@ def score_and_rank(records):
 def main():
     symbols = get_all_nse_symbols()
 
-    # Store passing symbols per screen + their daily OHLCV for charting
     passed = {"monthly_rsi": [], "weekly_rsi": [], "high_52w": []}
-    tech_cache = {}  # symbol -> {cmp, down_pct, rsi_m, rsi_w, candles}
+    tech_cache = {}
 
-    # Step 1: Bulk download 3 years of daily OHLCV in batches
+    # Download full history so 200-day, 200-week, and long monthly MAs have full warmup
     for i in range(0, len(symbols), BATCH_SIZE):
         batch = symbols[i : i + BATCH_SIZE]
         print(f"Scanning batch {i // BATCH_SIZE + 1} ({len(batch)} stocks)...")
         try:
             raw = yf.download(
                 batch,
-                period="3y",
+                period="max",
                 interval="1d",
                 group_by="ticker",
                 auto_adjust=True,
@@ -171,17 +246,14 @@ def main():
                 if last_close < MIN_PRICE:
                     continue
 
-                # 52-Week High check: Last Close > 80% of 52W High
                 high_52w = float(sdf["High"].tail(252).max())
                 down_pct = round(((high_52w - last_close) / high_52w) * 100, 2)
                 hit_52w = last_close > (0.80 * high_52w)
 
-                # Weekly RSI(14) cross above 60
                 w_df = resample_ohlc(sdf, "W-FRI")
                 w_rsi = calc_rsi(w_df["Close"], 14)
                 hit_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 60 and w_rsi.iloc[-2] <= 60
 
-                # Monthly RSI(14) cross above 60
                 m_df = resample_ohlc(sdf, "ME")
                 m_rsi = calc_rsi(m_df["Close"], 14)
                 hit_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 60 and m_rsi.iloc[-2] <= 60
@@ -202,24 +274,22 @@ def main():
                         "down_pct": down_pct,
                         "rsi_w": round(float(w_rsi.iloc[-1]), 1) if pd.notna(w_rsi.iloc[-1]) else None,
                         "rsi_m": round(float(m_rsi.iloc[-1]), 1) if pd.notna(m_rsi.iloc[-1]) else None,
-                        "candles_d": format_candles(sdf, 180),
-                        "candles_w": format_candles(w_df, 120),
-                        "candles_m": format_candles(m_df, 36),
+                        "candles_d": format_candles(sdf, 450),
+                        "candles_w": format_candles(w_df, 280),
+                        "candles_m": format_candles(m_df, 240),
                     }
             except Exception:
                 continue
 
-    # Step 2: Fetch fundamentals ONLY for unique passing stocks
     unique_syms = list(tech_cache.keys())
-    print(f"Fetching fundamentals for {len(unique_syms)} passing stocks...")
+    print(f"Fetching fundamentals & quarterly numbers for {len(unique_syms)} passing stocks...")
     fund_map = {}
     for sym in unique_syms:
         f = fetch_fundamentals(tech_cache[sym]["ticker_ns"])
         if f:
             fund_map[sym] = f
-        time.sleep(0.15)  # Polite pacing to avoid rate limits
+        time.sleep(0.15)
 
-    # Step 3: Build ranked tables & chart store
     charts = {}
     screens_out = {}
     for key, sym_list in passed.items():
