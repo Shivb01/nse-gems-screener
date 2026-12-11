@@ -43,14 +43,17 @@
     .ind-pill.on { opacity: 1; border-color: #64748b; }
     .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
-    .charts-grid { flex: 1; display: grid; gap: 8px; min-height: 400px; grid-template-columns: 1fr; }
+    .charts-grid { flex: 1; display: grid; gap: 8px; min-height: 420px; grid-template-columns: 1fr; }
     .charts-grid.cols-2 { grid-template-columns: 1fr 1fr; }
     .charts-grid.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
     @media (max-width: 960px) { .charts-grid.cols-2, .charts-grid.cols-3 { grid-template-columns: 1fr; } }
 
-    .chart-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; min-height: 360px; background: #0f172a; }
+    .chart-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; min-height: 390px; background: #0f172a; }
     .chart-box-label { padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; }
-    .chart-canvas { flex: 1; width: 100%; height: 100%; }
+    .chart-canvas { flex: 1; width: 100%; min-height: 230px; }
+    .rsi-wrap { height: 105px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
+    .rsi-badge { position: absolute; top: 3px; left: 8px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
+    .rsi-canvas { width: 100%; height: 100%; }
     .muted { color: var(--muted); font-size: 12px; }
 
     .ind-modal { position: absolute; top: 84px; right: 14px; z-index: 30; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: 340px; box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
@@ -74,7 +77,7 @@
 <body>
   <header>
     <div><strong>NSE Small-Cap Gems Screener</strong> <span id="updated" class="muted">Loading...</span></div>
-    <div class="muted">Hover symbol for 3Q financials • <strong>▲ Up</strong> = next stock, <strong>▼ Down</strong> = previous • Scroll/drag chart to pan history</div>
+    <div class="muted">Hover symbol for 3Q financials • <strong>▲ Up</strong> = next stock, <strong>▼ Down</strong> = previous • Scroll/drag chart to pan</div>
   </header>
 
   <div class="tabs">
@@ -134,11 +137,10 @@
             <button class="tf-btn" data-tf="m">1M</button>
           </span>
 
-          <!-- Default visible candle window selector -->
           <span style="display:inline-flex; gap:3px; border-left:1px solid var(--border); padding-left:5px;">
-            <button class="zoom-btn active" data-zoom="short" title="Crisp thick candles (3.5M daily / 8M weekly)">Short</button>
-            <button class="zoom-btn" data-zoom="med" title="Medium window (7M daily / 1.5Y weekly)">Med</button>
-            <button class="zoom-btn" data-zoom="all" title="Show full 2Y daily / 5Y weekly history">All</button>
+            <button class="zoom-btn active" data-zoom="short" title="Crisp thick candles">Short</button>
+            <button class="zoom-btn" data-zoom="med" title="Medium window">Med</button>
+            <button class="zoom-btn" data-zoom="all" title="Full history">All</button>
           </span>
         </div>
       </div>
@@ -171,7 +173,7 @@
     let activeTab = "monthly_rsi";
     let activeTf = "d";
     let viewMode = 1;
-    let zoomMode = "short"; // short = crisp thick candles by default
+    let zoomMode = "short";
     let fullCharts = false;
     let sortCol = "rank";
     let sortAsc = true;
@@ -184,7 +186,7 @@
     let watchlists = JSON.parse(localStorage.getItem(WL_KEY) || '{"monthly_rsi":[],"weekly_rsi":[],"high_52w":[]}');
     function saveWatchlists() { localStorage.setItem(WL_KEY, JSON.stringify(watchlists)); }
 
-    const IND_KEY = "nse_gems_indicators_v1";
+    const IND_KEY = "nse_gems_indicators_v2";
     const DEFAULT_INDICATORS = [
       { id: "ma200", type: "SMA", period: 200, color: "#fef08a", label: "200 SMA", enabled: true },
       { id: "ma150", type: "SMA", period: 150, color: "#22c55e", label: "150 SMA", enabled: true },
@@ -192,8 +194,13 @@
       { id: "ma20",  type: "EMA", period: 20,  color: "#f472b6", label: "20 EMA",  enabled: true },
       { id: "ma10",  type: "EMA", period: 10,  color: "#ca8a04", label: "10 EMA",  enabled: true },
     ];
+    const EXTRA_KEY = "nse_gems_extra_ind_v1";
+    let extraInd = JSON.parse(localStorage.getItem(EXTRA_KEY) || '{"volume":true,"rsi":true}');
     let indicators = JSON.parse(localStorage.getItem(IND_KEY) || "null") || JSON.parse(JSON.stringify(DEFAULT_INDICATORS));
-    function saveIndicators() { localStorage.setItem(IND_KEY, JSON.stringify(indicators)); }
+    function saveIndicators() {
+      localStorage.setItem(IND_KEY, JSON.stringify(indicators));
+      localStorage.setItem(EXTRA_KEY, JSON.stringify(extraInd));
+    }
 
     function computeSMA(bars, period) {
       const out = [];
@@ -221,10 +228,41 @@
       return out;
     }
 
-    function applyDefaultZoom(chart, tf, totalBars) {
+    // Wilder's RSI(14) with WhitespaceData prefix so logical indices match candles 1:1
+    function computeRSI(bars, period = 14) {
+      if (!bars.length) return [];
+      const out = [{ time: bars[0].time }];
+      if (bars.length <= period) return bars.map(b => ({ time: b.time }));
+
+      let gainSum = 0, lossSum = 0;
+      for (let i = 1; i <= period; i++) {
+        const diff = bars[i].close - bars[i - 1].close;
+        if (diff >= 0) gainSum += diff;
+        else lossSum -= diff;
+        if (i < period) out.push({ time: bars[i].time });
+      }
+      let avgGain = gainSum / period;
+      let avgLoss = lossSum / period;
+      const firstRsi = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+      out.push({ time: bars[period].time, value: +firstRsi.toFixed(2) });
+
+      for (let i = period + 1; i < bars.length; i++) {
+        const diff = bars[i].close - bars[i - 1].close;
+        const gain = diff > 0 ? diff : 0;
+        const loss = diff < 0 ? -diff : 0;
+        avgGain = (avgGain * (period - 1) + gain) / period;
+        avgLoss = (avgLoss * (period - 1) + loss) / period;
+        const rsi = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+        out.push({ time: bars[i].time, value: +rsi.toFixed(2) });
+      }
+      return out;
+    }
+
+    function applyDefaultZoom(chart, rsiChart, tf, totalBars) {
       if (!totalBars) return;
       if (zoomMode === "all") {
         chart.timeScale().fitContent();
+        if (rsiChart) rsiChart.timeScale().fitContent();
         return;
       }
       const counts = {
@@ -233,16 +271,28 @@
       };
       const visible = (counts[zoomMode] && counts[zoomMode][tf]) || 75;
       const from = Math.max(0, totalBars - visible);
-      chart.timeScale().setVisibleLogicalRange({ from, to: totalBars + 2 });
+      const range = { from, to: totalBars + 2 };
+      chart.timeScale().setVisibleLogicalRange(range);
+      if (rsiChart) rsiChart.timeScale().setVisibleLogicalRange(range);
     }
 
     function renderIndicatorControls() {
       const pills = document.getElementById("indPills");
-      pills.innerHTML = indicators.map((ind, idx) => `
+      const maPills = indicators.map((ind, idx) => `
         <span class="ind-pill ${ind.enabled ? 'on' : ''}" onclick="toggleIndicator(${idx})">
           <span class="dot" style="background:${ind.color};"></span>${ind.period} ${ind.type}
         </span>
       `).join("");
+
+      const extraPills = `
+        <span class="ind-pill ${extraInd.volume ? 'on' : ''}" onclick="toggleExtra('volume')">
+          <span class="dot" style="background:#3b82f6;"></span>Volume
+        </span>
+        <span class="ind-pill ${extraInd.rsi ? 'on' : ''}" onclick="toggleExtra('rsi')">
+          <span class="dot" style="background:#a855f7;"></span>RSI (14) [40–60]
+        </span>
+      `;
+      pills.innerHTML = maPills + extraPills;
 
       const editor = document.getElementById("indEditorList");
       editor.innerHTML = indicators.map((ind, idx) => `
@@ -263,6 +313,13 @@
       indicators[idx].enabled = !indicators[idx].enabled;
       saveIndicators();
       renderIndicatorControls();
+      if (selectedIndex >= 0) loadChart(selectedIndex);
+    };
+    window.toggleExtra = (key) => {
+      extraInd[key] = !extraInd[key];
+      saveIndicators();
+      renderIndicatorControls();
+      rebuildChartGrid();
       if (selectedIndex >= 0) loadChart(selectedIndex);
     };
     window.updateInd = (idx, field, val) => {
@@ -288,13 +345,18 @@
     };
     document.getElementById("resetIndBtn").onclick = () => {
       indicators = JSON.parse(JSON.stringify(DEFAULT_INDICATORS));
+      extraInd = { volume: true, rsi: true };
       saveIndicators();
       renderIndicatorControls();
+      rebuildChartGrid();
       if (selectedIndex >= 0) loadChart(selectedIndex);
     };
 
     function rebuildChartGrid() {
-      chartInstances.forEach(c => { try { c.ro.disconnect(); c.chart.remove(); } catch(e) {} });
+      chartInstances.forEach(c => {
+        try { c.ro.disconnect(); c.chart.remove(); } catch(e) {}
+        try { if (c.rsiRo) c.rsiRo.disconnect(); if (c.rsiChart) c.rsiChart.remove(); } catch(e) {}
+      });
       chartInstances = [];
 
       const layout = document.getElementById("mainLayout");
@@ -316,6 +378,12 @@
         <div class="chart-box">
           <div class="chart-box-label"><span>${p.title}</span><span id="paneInfo_${i}"></span></div>
           <div class="chart-canvas" id="chartCanvas_${i}"></div>
+          ${extraInd.rsi ? `
+            <div class="rsi-wrap">
+              <div class="rsi-badge" id="rsiVal_${i}">RSI (14) • Limits: 40 / 60</div>
+              <div class="rsi-canvas" id="rsiCanvas_${i}"></div>
+            </div>
+          ` : ""}
         </div>
       `).join("");
 
@@ -324,20 +392,100 @@
         const chart = LightweightCharts.createChart(el, {
           layout: { background: { color: "#0f172a" }, textColor: "#cbd5e1" },
           grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
-          timeScale: { borderColor: "#334155", barSpacing: 9 },
-          rightPriceScale: { borderColor: "#334155" },
+          timeScale: { borderColor: "#334155", barSpacing: 9, visible: !extraInd.rsi },
+          rightPriceScale: {
+            borderColor: "#334155",
+            scaleMargins: extraInd.volume ? { top: 0.05, bottom: 0.24 } : { top: 0.05, bottom: 0.05 },
+          },
         });
+
         const candleSeries = chart.addCandlestickSeries({
           upColor: "#22c55e", downColor: "#ef4444", borderVisible: false,
           wickUpColor: "#22c55e", wickDownColor: "#ef4444",
         });
+
+        // Single-color blue Volume histogram (same blue for bullish & bearish days)
+        const volumeSeries = chart.addHistogramSeries({
+          color: "rgba(59, 130, 246, 0.55)",
+          priceFormat: { type: "volume" },
+          priceScaleId: "volume",
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        chart.priceScale("volume").applyOptions({
+          scaleMargins: { top: 0.78, bottom: 0 },
+        });
+
         const ro = new ResizeObserver(() => {
           if (el.clientWidth > 0 && el.clientHeight > 0) {
             chart.applyOptions({ width: el.clientWidth, height: el.clientHeight });
           }
         });
         ro.observe(el);
-        chartInstances.push({ tf: p.tf, chart, candleSeries, maSeries: [], ro });
+
+        // Synchronized RSI(14) sub-chart with 60 upper & 40 lower limits
+        let rsiChart = null, rsiSeries = null, rsiRo = null;
+        if (extraInd.rsi) {
+          const rsiEl = document.getElementById(`rsiCanvas_${i}`);
+          rsiChart = LightweightCharts.createChart(rsiEl, {
+            layout: { background: { color: "#0b1220" }, textColor: "#94a3b8" },
+            grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "transparent" } },
+            timeScale: { borderColor: "#334155", barSpacing: 9, visible: true },
+            rightPriceScale: { borderColor: "#334155", scaleMargins: { top: 0.08, bottom: 0.08 } },
+          });
+
+          rsiSeries = rsiChart.addLineSeries({
+            color: "#a855f7",
+            lineWidth: 1.6,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            autoscaleInfoProvider: () => ({
+              priceRange: { minValue: 25, maxValue: 80 },
+            }),
+          });
+
+          // Upper limit = 60, Lower limit = 40
+          rsiSeries.createPriceLine({
+            price: 60,
+            color: "#22c55e",
+            lineWidth: 1,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "60",
+          });
+          rsiSeries.createPriceLine({
+            price: 40,
+            color: "#ef4444",
+            lineWidth: 1,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "40",
+          });
+
+          // Lock-step zoom & scroll sync between price and RSI panes
+          let syncing = false;
+          chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+            if (syncing || !range) return;
+            syncing = true;
+            rsiChart.timeScale().setVisibleLogicalRange(range);
+            syncing = false;
+          });
+          rsiChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+            if (syncing || !range) return;
+            syncing = true;
+            chart.timeScale().setVisibleLogicalRange(range);
+            syncing = false;
+          });
+
+          rsiRo = new ResizeObserver(() => {
+            if (rsiEl.clientWidth > 0 && rsiEl.clientHeight > 0) {
+              rsiChart.applyOptions({ width: rsiEl.clientWidth, height: rsiEl.clientHeight });
+            }
+          });
+          rsiRo.observe(rsiEl);
+        }
+
+        chartInstances.push({ tf: p.tf, chart, candleSeries, volumeSeries, maSeries: [], ro, rsiChart, rsiSeries, rsiRo });
       });
     }
 
@@ -358,6 +506,28 @@
         const bars = (DATA.charts[row.symbol] && DATA.charts[row.symbol][inst.tf]) || [];
         inst.candleSeries.setData(bars);
 
+        // Set uniform blue Volume bars (or clear if toggled off)
+        if (extraInd.volume && bars.length) {
+          inst.volumeSeries.setData(bars.map(b => ({
+            time: b.time,
+            value: b.volume || 0,
+            color: "rgba(59, 130, 246, 0.55)",
+          })));
+        } else {
+          inst.volumeSeries.setData([]);
+        }
+
+        // Compute & plot RSI(14)
+        if (inst.rsiSeries && bars.length) {
+          const rsiData = computeRSI(bars, 14);
+          inst.rsiSeries.setData(rsiData);
+          const lastPt = rsiData[rsiData.length - 1];
+          const badge = document.getElementById(`rsiVal_${i}`);
+          if (badge && lastPt && lastPt.value !== undefined) {
+            badge.textContent = `RSI (14): ${lastPt.value}  •  Limits: 40 / 60`;
+          }
+        }
+
         const paneInfo = document.getElementById(`paneInfo_${i}`);
         if (paneInfo && bars.length) {
           paneInfo.textContent = `${bars[0].time} → ${bars[bars.length - 1].time} (${bars.length} bars)`;
@@ -377,7 +547,7 @@
           inst.maSeries.push(line);
         });
 
-        applyDefaultZoom(inst.chart, inst.tf, bars.length);
+        applyDefaultZoom(inst.chart, inst.rsiChart, inst.tf, bars.length);
       });
 
       document.querySelectorAll("#tbody tr").forEach((tr, i) => tr.classList.toggle("selected", i === selectedIndex));
