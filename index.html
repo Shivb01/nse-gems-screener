@@ -11,11 +11,10 @@
     body { margin: 0; background: var(--bg); color: var(--text); }
     header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
     .tabs { display: flex; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center; }
-    button, select, input { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 6px 11px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+    button, select, input, a.ext-btn { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; }
     input { cursor: text; }
     button.active { background: var(--accent); color: #0f172a; font-weight: 600; border-color: var(--accent); }
 
-    /* Adaptive split layout for 1, 2, or 3 parallel charts */
     .layout { display: grid; grid-template-columns: 1.15fr 1fr; height: calc(100vh - 104px); }
     .layout.mode-2 { grid-template-columns: 0.85fr 1.45fr; }
     .layout.mode-3 { grid-template-columns: 0.68fr 1.72fr; }
@@ -37,15 +36,13 @@
 
     .chart-panel { display: flex; flex-direction: column; padding: 10px 14px; gap: 8px; min-width: 0; position: relative; }
     .chart-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; }
-    .controls-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .controls-row { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
 
-    /* Indicator legend bar */
-    .ind-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
+    .ind-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 2px 0; }
     .ind-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; font-size: 11.5px; background: var(--card); border: 1px solid var(--border); cursor: pointer; opacity: 0.45; }
     .ind-pill.on { opacity: 1; border-color: #64748b; }
     .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
 
-    /* Multi-chart grid */
     .charts-grid { flex: 1; display: grid; gap: 8px; min-height: 400px; grid-template-columns: 1fr; }
     .charts-grid.cols-2 { grid-template-columns: 1fr 1fr; }
     .charts-grid.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
@@ -56,12 +53,10 @@
     .chart-canvas { flex: 1; width: 100%; height: 100%; }
     .muted { color: var(--muted); font-size: 12px; }
 
-    /* Customizer popover */
-    .ind-modal { position: absolute; top: 82px; right: 14px; z-index: 30; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: 340px; box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
+    .ind-modal { position: absolute; top: 84px; right: 14px; z-index: 30; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: 340px; box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
     .ind-modal.open { display: block; }
     .ind-row { display: grid; grid-template-columns: 22px 68px 64px 36px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
 
-    /* Floating hover tooltip for past 3 quarters */
     #qTooltip {
       position: fixed; z-index: 9999; pointer-events: none; display: none;
       background: #0b1220; border: 1px solid #475569; border-radius: 8px;
@@ -79,7 +74,7 @@
 <body>
   <header>
     <div><strong>NSE Small-Cap Gems Screener</strong> <span id="updated" class="muted">Loading...</span></div>
-    <div class="muted">Hover symbol for 3Q financials • Press <strong>▲ Up</strong> for next stock, <strong>▼ Down</strong> for previous</div>
+    <div class="muted">Hover symbol for 3Q financials • <strong>▲ Up</strong> = next stock, <strong>▼ Down</strong> = previous • Scroll/drag chart to pan history</div>
   </header>
 
   <div class="tabs">
@@ -117,28 +112,37 @@
       <div class="chart-header">
         <div>
           <strong id="chartTitle">Select a stock</strong>
+          <span style="margin-left:6px; display:inline-flex; gap:4px;">
+            <a id="tvLink" class="ext-btn" target="_blank" rel="noopener">TV ↗</a>
+            <a id="ciLink" class="ext-btn" target="_blank" rel="noopener">Chartink ↗</a>
+            <a id="scLink" class="ext-btn" target="_blank" rel="noopener">Screener ↗</a>
+          </span>
           <div id="chartMeta" class="muted"></div>
         </div>
         <div class="controls-row">
           <button id="prevBtn" title="Down Arrow">▼ Prev</button>
           <button id="nextBtn" title="Up Arrow">▲ Next</button>
 
-          <!-- Parallel chart view mode -->
           <button class="view-btn active" data-view="1">1 Chart</button>
           <button class="view-btn" data-view="2">2 Charts (1D+1W)</button>
           <button class="view-btn" data-view="3">3 Charts (1D+1W+1M)</button>
-          <button id="fullChartsBtn" title="Expand charts full width">⇔ Full Charts</button>
+          <button id="fullChartsBtn" title="Expand charts full width">⇔ Full</button>
 
-          <!-- Single-chart timeframe selector (shown when 1 Chart is active) -->
           <span id="singleTfGroup" style="display:inline-flex; gap:4px;">
             <button class="tf-btn active" data-tf="d">1D</button>
             <button class="tf-btn" data-tf="w">1W</button>
             <button class="tf-btn" data-tf="m">1M</button>
           </span>
+
+          <!-- Default visible candle window selector -->
+          <span style="display:inline-flex; gap:3px; border-left:1px solid var(--border); padding-left:5px;">
+            <button class="zoom-btn active" data-zoom="short" title="Crisp thick candles (3.5M daily / 8M weekly)">Short</button>
+            <button class="zoom-btn" data-zoom="med" title="Medium window (7M daily / 1.5Y weekly)">Med</button>
+            <button class="zoom-btn" data-zoom="all" title="Show full 2Y daily / 5Y weekly history">All</button>
+          </span>
         </div>
       </div>
 
-      <!-- Moving Averages Toggle + Customizer -->
       <div class="ind-bar">
         <div id="indPills" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
         <button id="openIndModalBtn" style="margin-left:auto; padding:3px 9px; font-size:11.5px;">⚙ Customize MAs</button>
@@ -160,14 +164,14 @@
     </div>
   </div>
 
-  <!-- Floating 3-Quarter Hover Table -->
   <div id="qTooltip"></div>
 
   <script>
     let DATA = null;
     let activeTab = "monthly_rsi";
     let activeTf = "d";
-    let viewMode = 1; // 1 = single chart, 2 = 1D+1W parallel, 3 = 1D+1W+1M parallel
+    let viewMode = 1;
+    let zoomMode = "short"; // short = crisp thick candles by default
     let fullCharts = false;
     let sortCol = "rank";
     let sortAsc = true;
@@ -176,12 +180,10 @@
     let currentRows = [];
     let chartInstances = [];
 
-    // 3 independent watchlists persisted in browser localStorage
     const WL_KEY = "nse_gems_watchlists_v1";
     let watchlists = JSON.parse(localStorage.getItem(WL_KEY) || '{"monthly_rsi":[],"weekly_rsi":[],"high_52w":[]}');
     function saveWatchlists() { localStorage.setItem(WL_KEY, JSON.stringify(watchlists)); }
 
-    // Default + customizable moving averages
     const IND_KEY = "nse_gems_indicators_v1";
     const DEFAULT_INDICATORS = [
       { id: "ma200", type: "SMA", period: 200, color: "#fef08a", label: "200 SMA", enabled: true },
@@ -217,6 +219,21 @@
         out.push({ time: bars[i].time, value: +ema.toFixed(2) });
       }
       return out;
+    }
+
+    function applyDefaultZoom(chart, tf, totalBars) {
+      if (!totalBars) return;
+      if (zoomMode === "all") {
+        chart.timeScale().fitContent();
+        return;
+      }
+      const counts = {
+        short: { d: 75,  w: 36, m: 24 },
+        med:   { d: 150, w: 75, m: 48 },
+      };
+      const visible = (counts[zoomMode] && counts[zoomMode][tf]) || 75;
+      const from = Math.max(0, totalBars - visible);
+      chart.timeScale().setVisibleLogicalRange({ from, to: totalBars + 2 });
     }
 
     function renderIndicatorControls() {
@@ -277,7 +294,6 @@
     };
 
     function rebuildChartGrid() {
-      // Clean up old Lightweight Chart instances
       chartInstances.forEach(c => { try { c.ro.disconnect(); c.chart.remove(); } catch(e) {} });
       chartInstances = [];
 
@@ -308,7 +324,7 @@
         const chart = LightweightCharts.createChart(el, {
           layout: { background: { color: "#0f172a" }, textColor: "#cbd5e1" },
           grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
-          timeScale: { borderColor: "#334155" },
+          timeScale: { borderColor: "#334155", barSpacing: 9 },
           rightPriceScale: { borderColor: "#334155" },
         });
         const candleSeries = chart.addCandlestickSeries({
@@ -331,16 +347,22 @@
       const row = currentRows[selectedIndex];
       document.getElementById("chartTitle").textContent = `${row.symbol} — ${row.name}`;
       document.getElementById("chartMeta").textContent = `Rank #${row.rank} | Score ${row.score} | ₹${row.cmp} | ${row.sector}`;
+      document.getElementById("tvLink").href = `https://www.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(row.symbol)}`;
+      document.getElementById("ciLink").href = `https://chartink.com/stocks/${encodeURIComponent(row.symbol.toLowerCase())}.html`;
+      document.getElementById("scLink").href = `https://www.screener.in/company/${encodeURIComponent(row.symbol)}/consolidated/`;
 
-      chartInstances.forEach((inst) => {
-        // Remove previous MA lines
+      chartInstances.forEach((inst, i) => {
         inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch(e) {} });
         inst.maSeries = [];
 
         const bars = (DATA.charts[row.symbol] && DATA.charts[row.symbol][inst.tf]) || [];
         inst.candleSeries.setData(bars);
 
-        // Plot enabled moving averages
+        const paneInfo = document.getElementById(`paneInfo_${i}`);
+        if (paneInfo && bars.length) {
+          paneInfo.textContent = `${bars[0].time} → ${bars[bars.length - 1].time} (${bars.length} bars)`;
+        }
+
         indicators.forEach((ind) => {
           if (!ind.enabled || bars.length < ind.period) return;
           const maData = ind.type === "SMA" ? computeSMA(bars, ind.period) : computeEMA(bars, ind.period);
@@ -355,7 +377,7 @@
           inst.maSeries.push(line);
         });
 
-        inst.chart.timeScale().fitContent();
+        applyDefaultZoom(inst.chart, inst.tf, bars.length);
       });
 
       document.querySelectorAll("#tbody tr").forEach((tr, i) => tr.classList.toggle("selected", i === selectedIndex));
@@ -371,7 +393,6 @@
       renderTable();
     }
 
-    // Hover tooltip for past 3 quarters
     const qTooltip = document.getElementById("qTooltip");
     function fmtGrowth(val) {
       if (val === null || val === undefined) return '<span class="muted">n/a</span>';
@@ -456,7 +477,6 @@
       if (rows.length) loadChart(0);
     }
 
-    // Tabs, Sorting, Watchlist filter, View modes, Timeframes
     document.querySelectorAll(".tab-btn").forEach(btn => {
       btn.onclick = () => {
         document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -491,7 +511,7 @@
     document.getElementById("fullChartsBtn").onclick = (e) => {
       fullCharts = !fullCharts;
       e.target.classList.toggle("active", fullCharts);
-      e.target.textContent = fullCharts ? "◫ Split View" : "⇔ Full Charts";
+      e.target.textContent = fullCharts ? "◫ Split" : "⇔ Full";
       rebuildChartGrid();
       if (selectedIndex >= 0) loadChart(selectedIndex);
     };
@@ -506,7 +526,15 @@
       };
     });
 
-    // Up Arrow = Next stock, Down Arrow = Previous stock
+    document.querySelectorAll(".zoom-btn").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".zoom-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        zoomMode = btn.dataset.zoom;
+        if (selectedIndex >= 0) loadChart(selectedIndex);
+      };
+    });
+
     document.getElementById("nextBtn").onclick = () => loadChart(selectedIndex + 1);
     document.getElementById("prevBtn").onclick = () => loadChart(selectedIndex - 1);
     document.addEventListener("keydown", (e) => {
@@ -515,7 +543,6 @@
       if (e.key === "ArrowDown") { e.preventDefault(); loadChart(selectedIndex - 1); }
     });
 
-    // Init
     renderIndicatorControls();
     rebuildChartGrid();
     fetch("data.json?t=" + Date.now())
