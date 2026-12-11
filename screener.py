@@ -61,7 +61,7 @@ def resample_ohlc(df, rule):
     return df.resample(rule).agg(agg).dropna()
 
 
-def format_candles(df, limit=450):
+def format_candles(df, limit=500):
     """Convert OHLC dataframe into Lightweight Charts JSON format."""
     sub = df.tail(limit)
     out = []
@@ -110,14 +110,12 @@ def extract_quarterly_metrics(ticker_obj):
         for i in range(min(3, n_cols)):
             q_label = pd.Timestamp(cols[i]).strftime("%b '%y")
 
-            # Net Margin % = Net Income / Total Revenue
             net_margin = None
             if rev_s is not None and ni_s is not None:
                 r_val, ni_val = rev_s.iloc[i], ni_s.iloc[i]
                 if pd.notna(r_val) and pd.notna(ni_val) and r_val > 0:
                     net_margin = round((ni_val / r_val) * 100, 1)
 
-            # Prefer YoY (4 quarters back); fallback to QoQ (1 quarter back) if history < 5 qtrs
             if i + 4 < n_cols:
                 cmp_idx, basis = i + 4, "YoY"
             elif i + 1 < n_cols:
@@ -218,14 +216,14 @@ def main():
     passed = {"monthly_rsi": [], "weekly_rsi": [], "high_52w": []}
     tech_cache = {}
 
-    # Download full history so 200-day, 200-week, and long monthly MAs have full warmup
+    # 5y gives ~1,235 daily bars and ~260 weekly bars — plenty for 200 SMA on both
     for i in range(0, len(symbols), BATCH_SIZE):
         batch = symbols[i : i + BATCH_SIZE]
         print(f"Scanning batch {i // BATCH_SIZE + 1} ({len(batch)} stocks)...")
         try:
             raw = yf.download(
                 batch,
-                period="max",
+                period="5y",
                 interval="1d",
                 group_by="ticker",
                 auto_adjust=True,
@@ -274,9 +272,9 @@ def main():
                         "down_pct": down_pct,
                         "rsi_w": round(float(w_rsi.iloc[-1]), 1) if pd.notna(w_rsi.iloc[-1]) else None,
                         "rsi_m": round(float(m_rsi.iloc[-1]), 1) if pd.notna(m_rsi.iloc[-1]) else None,
-                        "candles_d": format_candles(sdf, 450),
-                        "candles_w": format_candles(w_df, 280),
-                        "candles_m": format_candles(m_df, 240),
+                        "candles_d": format_candles(sdf, 500),
+                        "candles_w": format_candles(w_df, 260),
+                        "candles_m": format_candles(m_df, 120),
                     }
             except Exception:
                 continue
