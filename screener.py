@@ -62,16 +62,18 @@ def resample_ohlc(df, rule):
 
 
 def format_candles(df, limit=500):
-    """Convert OHLC dataframe into Lightweight Charts JSON format."""
+    """Convert OHLCV dataframe into Lightweight Charts JSON format."""
     sub = df.tail(limit)
     out = []
     for idx, row in sub.iterrows():
+        vol = int(row["Volume"]) if ("Volume" in row and pd.notna(row["Volume"])) else 0
         out.append({
             "time": idx.strftime("%Y-%m-%d"),
             "open": round(float(row["Open"]), 2),
             "high": round(float(row["High"]), 2),
             "low": round(float(row["Low"]), 2),
             "close": round(float(row["Close"]), 2),
+            "volume": vol,
         })
     return out
 
@@ -216,7 +218,6 @@ def main():
     passed = {"monthly_rsi": [], "weekly_rsi": [], "high_52w": []}
     tech_cache = {}
 
-    # 5y gives ~1,235 daily bars and ~260 weekly bars — plenty for 200 SMA on both
     for i in range(0, len(symbols), BATCH_SIZE):
         batch = symbols[i : i + BATCH_SIZE]
         print(f"Scanning batch {i // BATCH_SIZE + 1} ({len(batch)} stocks)...")
