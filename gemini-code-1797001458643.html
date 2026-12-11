@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NSE Gems Screener & Charts</title>
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#f1f5f9; --muted:#94a3b8; --accent:#38bdf8; --green:#22c55e; --red:#ef4444; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header { padding: 14px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .tabs { display: flex; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center; }
+    button { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+    button.active { background: var(--accent); color: #0f172a; font-weight: 600; border-color: var(--accent); }
+    .layout { display: grid; grid-template-columns: 1.25fr 1fr; height: calc(100vh - 118px); }
+    @media (max-width: 960px) { .layout { grid-template-columns: 1fr; height: auto; } }
+    .table-wrap { overflow: auto; border-right: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+    th { position: sticky; top: 0; background: var(--card); cursor: pointer; user-select: none; }
+    th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+    tr:hover { background: rgba(56,189,248,0.08); }
+    tr.selected { background: rgba(56,189,248,0.18); }
+    .sym-link { color: var(--accent); font-weight: 600; cursor: pointer; }
+    .wl-btn { padding: 4px 8px; font-size: 12px; }
+    .wl-btn.saved { background: #14532d; border-color: var(--green); color: #bbf7d0; }
+    .chart-panel { display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+    .chart-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    #chart { flex: 1; min-height: 420px; width: 100%; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div><strong>NSE Small-Cap Gems Screener</strong> <span id="updated" class="muted">Loading...</span></div>
+    <div class="muted">Tip: Press <strong>▲ Up Arrow</strong> for next stock, <strong>▼ Down Arrow</strong> for previous stock</div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="monthly_rsi">1. Monthly RSI &gt; 60</button>
+    <button class="tab-btn" data-tab="weekly_rsi">2. Weekly RSI &gt; 60</button>
+    <button class="tab-btn" data-tab="high_52w">3. &gt;80% of 52W High</button>
+    <span style="margin-left:auto; display:flex; gap:8px;">
+      <button id="wlFilterBtn">Show Watchlist Only (0)</button>
+    </span>
+  </div>
+
+  <div class="layout">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-col="rank">Rank</th>
+            <th data-col="symbol">Symbol</th>
+            <th data-col="score">Score</th>
+            <th data-col="cmp">CMP (₹)</th>
+            <th data-col="mcap_cr">MCap (Cr)</th>
+            <th data-col="pb">P/B</th>
+            <th data-col="roce">ROCE %</th>
+            <th data-col="ps">P/S</th>
+            <th data-col="down_pct">Down %</th>
+            <th data-col="pe">P/E</th>
+            <th>Watchlist</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="chart-panel">
+      <div class="chart-header">
+        <div>
+          <strong id="chartTitle">Select a stock</strong>
+          <span id="chartMeta" class="muted"></span>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button id="prevBtn" title="Down Arrow">▼ Prev</button>
+          <button id="nextBtn" title="Up Arrow">▲ Next</button>
+          <button class="tf-btn active" data-tf="d">1D</button>
+          <button class="tf-btn" data-tf="w">1W</button>
+          <button class="tf-btn" data-tf="m">1M</button>
+        </div>
+      </div>
+      <div id="chart"></div>
+    </div>
+  </div>
+
+  <script>
+    let DATA = null;
+    let activeTab = "monthly_rsi";
+    let activeTf = "d";
+    let sortCol = "rank";
+    let sortAsc = true;
+    let watchlistOnly = false;
+    let selectedIndex = -1;
+    let currentRows = [];
+
+    // 3 independent watchlists persisted in browser localStorage
+    const WL_KEY = "nse_gems_watchlists_v1";
+    let watchlists = JSON.parse(localStorage.getItem(WL_KEY) || '{"monthly_rsi":[],"weekly_rsi":[],"high_52w":[]}');
+
+    function saveWatchlists() { localStorage.setItem(WL_KEY, JSON.stringify(watchlists)); }
+
+    function toggleWatchlist(symbol, e) {
+      e.stopPropagation();
+      const list = watchlists[activeTab];
+      const idx = list.indexOf(symbol);
+      if (idx >= 0) list.splice(idx, 1);
+      else list.push(symbol);
+      saveWatchlists();
+      renderTable();
+    }
+
+    // Initialize Lightweight Chart
+    const chartEl = document.getElementById("chart");
+    const chart = LightweightCharts.createChart(chartEl, {
+      layout: { background: { color: "#0f172a" }, textColor: "#cbd5e1" },
+      grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
+      timeScale: { borderColor: "#334155" },
+      rightPriceScale: { borderColor: "#334155" },
+    });
+    const candleSeries = chart.addCandlestickSeries({
+      upColor: "#22c55e", downColor: "#ef4444", borderVisible: false,
+      wickUpColor: "#22c55e", wickDownColor: "#ef4444",
+    });
+
+    function loadChart(index) {
+      if (!currentRows.length) return;
+      selectedIndex = Math.max(0, Math.min(index, currentRows.length - 1));
+      const row = currentRows[selectedIndex];
+      document.getElementById("chartTitle").textContent = `${row.symbol} — ${row.name}`;
+      document.getElementById("chartMeta").textContent = `Rank #${row.rank} | Score ${row.score} | ₹${row.cmp} | ${row.sector}`;
+      const bars = (DATA.charts[row.symbol] && DATA.charts[row.symbol][activeTf]) || [];
+      candleSeries.setData(bars);
+      chart.timeScale().fitContent();
+      document.querySelectorAll("#tbody tr").forEach((tr, i) => tr.classList.toggle("selected", i === selectedIndex));
+    }
+
+    function renderTable() {
+      const base = (DATA.screens[activeTab] || []).slice();
+      const wl = watchlists[activeTab];
+      document.getElementById("wlFilterBtn").textContent = watchlistOnly
+        ? `Showing Watchlist (${wl.length}) — Show All`
+        : `Show Watchlist Only (${wl.length})`;
+
+      let rows = watchlistOnly ? base.filter(r => wl.includes(r.symbol)) : base;
+      rows.sort((a, b) => {
+        const va = a[sortCol] ?? (sortAsc ? 1e9 : -1e9);
+        const vb = b[sortCol] ?? (sortAsc ? 1e9 : -1e9);
+        if (typeof va === "string") return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
+        return sortAsc ? va - vb : vb - va;
+      });
+      currentRows = rows;
+
+      const tbody = document.getElementById("tbody");
+      tbody.innerHTML = rows.map((r, i) => {
+        const inWl = wl.includes(r.symbol);
+        return `<tr onclick="loadChart(${i})" class="${i === selectedIndex ? 'selected' : ''}">
+          <td>${r.rank}</td>
+          <td class="sym-link">${r.symbol}</td>
+          <td><strong>${r.score}</strong></td>
+          <td>${r.cmp}</td>
+          <td>${r.mcap_cr}</td>
+          <td>${r.pb ?? '-'}</td>
+          <td>${r.roce ?? '-'}</td>
+          <td>${r.ps ?? '-'}</td>
+          <td>${r.down_pct}%</td>
+          <td>${r.pe ?? '-'}</td>
+          <td><button class="wl-btn ${inWl ? 'saved' : ''}" onclick="toggleWatchlist('${r.symbol}', event)">${inWl ? '✓ Remove' : '+ Add'}</button></td>
+        </tr>`;
+      }).join("");
+
+      if (rows.length) loadChart(0);
+    }
+
+    // Tabs, Sorting, Watchlist filter, Timeframes
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeTab = btn.dataset.tab;
+        selectedIndex = -1;
+        renderTable();
+      };
+    });
+
+    document.querySelectorAll("th[data-col]").forEach(th => {
+      th.onclick = () => {
+        const col = th.dataset.col;
+        if (sortCol === col) sortAsc = !sortAsc;
+        else { sortCol = col; sortAsc = col === "rank" || col === "symbol"; }
+        renderTable();
+      };
+    });
+
+    document.getElementById("wlFilterBtn").onclick = () => { watchlistOnly = !watchlistOnly; renderTable(); };
+    document.querySelectorAll(".tf-btn").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tf-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeTf = btn.dataset.tf;
+        if (selectedIndex >= 0) loadChart(selectedIndex);
+      };
+    });
+
+    // Up Arrow = Next stock, Down Arrow = Previous stock (as requested)
+    document.getElementById("nextBtn").onclick = () => loadChart(selectedIndex + 1);
+    document.getElementById("prevBtn").onclick = () => loadChart(selectedIndex - 1);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp") { e.preventDefault(); loadChart(selectedIndex + 1); }
+      if (e.key === "ArrowDown") { e.preventDefault(); loadChart(selectedIndex - 1); }
+    });
+
+    // Load daily data.json
+    fetch("data.json?t=" + Date.now())
+      .then(r => r.json())
+      .then(d => {
+        DATA = d;
+        document.getElementById("updated").textContent = `Updated: ${d.updated_at}`;
+        renderTable();
+      })
+      .catch(() => { document.getElementById("updated").textContent = "Run GitHub Action once to generate data.json"; });
+  </script>
+</body>
+</html>
