@@ -10,28 +10,32 @@
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); }
     header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
-    .tabs { display: flex; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center; }
+    .tabs { display: flex; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center; position: relative; }
     button, select, input, a.ext-btn { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; }
     input { cursor: text; }
     button.active { background: var(--accent); color: #0f172a; font-weight: 600; border-color: var(--accent); }
 
-    .layout { display: grid; grid-template-columns: 1.15fr 1fr; height: calc(100vh - 104px); }
-    .layout.mode-2 { grid-template-columns: 0.85fr 1.45fr; }
-    .layout.mode-3 { grid-template-columns: 0.68fr 1.72fr; }
+    .layout { display: grid; grid-template-columns: 1.25fr 1fr; height: calc(100vh - 104px); }
+    .layout.mode-2 { grid-template-columns: 0.92fr 1.45fr; }
+    .layout.mode-3 { grid-template-columns: 0.72fr 1.72fr; }
     .layout.full-charts { grid-template-columns: 0px 1fr; }
     .layout.full-charts .table-wrap { display: none; }
     @media (max-width: 960px) { .layout, .layout.mode-2, .layout.mode-3 { grid-template-columns: 1fr; height: auto; } }
 
-    .table-wrap { overflow: auto; border-right: 1px solid var(--border); }
-    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-    th, td { padding: 8px 9px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
-    th { position: sticky; top: 0; background: var(--card); cursor: pointer; user-select: none; z-index: 2; }
-    th:first-child, td:first-child { text-align: left; padding-left: 14px; }
-    th:nth-child(2), td:nth-child(2) { text-align: left; }
-    tr:hover { background: rgba(56,189,248,0.08); }
-    tr.selected { background: rgba(56,189,248,0.18); }
+    .table-wrap { overflow: auto; border-right: 1px solid var(--border); min-width: 0; position: relative; }
+    table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+    th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; background: var(--bg); }
+    th { position: sticky; top: 0; background: var(--card); cursor: pointer; user-select: none; z-index: 3; }
+
+    /* Freeze Rank (#) and Symbol columns on the left so they never clip or scroll out of view */
+    th.col-rank, td.col-rank { position: sticky; left: 0; text-align: center; width: 42px; min-width: 42px; max-width: 42px; z-index: 2; }
+    th.col-sym, td.col-sym { position: sticky; left: 42px; text-align: left; min-width: 96px; border-right: 1px solid var(--border); z-index: 2; }
+    th.col-rank, th.col-sym { z-index: 5; background: var(--card); }
+
+    tr:hover td { background: #162236; }
+    tr.selected td { background: #172e49; }
     .sym-link { color: var(--accent); font-weight: 600; cursor: pointer; text-decoration: underline dotted rgba(56,189,248,0.45); }
-    .wl-btn { padding: 3px 8px; font-size: 11.5px; }
+    .wl-btn { padding: 3px 8px; font-size: 11px; }
     .wl-btn.saved { background: #14532d; border-color: var(--green); color: #bbf7d0; }
 
     .chart-panel { display: flex; flex-direction: column; padding: 10px 14px; gap: 8px; min-width: 0; position: relative; }
@@ -49,16 +53,19 @@
     @media (max-width: 960px) { .charts-grid.cols-2, .charts-grid.cols-3 { grid-template-columns: 1fr; } }
 
     .chart-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; min-height: 390px; background: #0f172a; }
-    .chart-box-label { padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; }
+    .chart-box-label { padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 6px; }
     .chart-canvas { flex: 1; width: 100%; min-height: 230px; }
     .rsi-wrap { height: 105px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
     .rsi-badge { position: absolute; top: 3px; left: 8px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
     .rsi-canvas { width: 100%; height: 100%; }
     .muted { color: var(--muted); font-size: 12px; }
+    .warn-badge { color: #fbbf24; font-weight: 600; }
 
-    .ind-modal { position: absolute; top: 84px; right: 14px; z-index: 30; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: 340px; box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
-    .ind-modal.open { display: block; }
+    .popover-modal { position: absolute; top: 44px; right: 16px; z-index: 30; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: 340px; box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
+    .popover-modal.open { display: block; }
     .ind-row { display: grid; grid-template-columns: 22px 68px 64px 36px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
+    .w-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12px; }
+    .w-row input { width: 64px; text-align: right; padding: 3px 6px; }
 
     #qTooltip {
       position: fixed; z-index: 9999; pointer-events: none; display: none;
@@ -66,7 +73,7 @@
       padding: 10px 12px; box-shadow: 0 12px 28px rgba(0,0,0,0.65); min-width: 280px;
     }
     #qTooltip .qt-title { font-weight: 700; font-size: 12.5px; color: var(--accent); margin-bottom: 6px; }
-    #qTooltip table { font-size: 11.5px; width: 100%; }
+    #qTooltip table { font-size: 11.5px; width: 100%; min-width: 0; }
     #qTooltip th, #qTooltip td { padding: 4px 6px; border-bottom: 1px solid #1e293b; text-align: right; background: transparent; position: static; }
     #qTooltip th:first-child, #qTooltip td:first-child { text-align: left; padding-left: 4px; }
     .pos { color: var(--green); font-weight: 600; }
@@ -85,8 +92,21 @@
     <button class="tab-btn" data-tab="weekly_rsi">2. Weekly RSI &gt; 60</button>
     <button class="tab-btn" data-tab="high_52w">3. &gt;80% of 52W High</button>
     <span style="margin-left:auto; display:flex; gap:8px;">
+      <button id="openWeightsBtn">⚖ Weights (20/20/20/15/10/10/5)</button>
       <button id="wlFilterBtn">Show Watchlist Only (0)</button>
     </span>
+
+    <div class="popover-modal" id="weightsModal">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <strong style="font-size:13px;">Fundamental Ranking Weights (%)</strong>
+        <button id="closeWeightsBtn" style="padding:2px 7px;">✕</button>
+      </div>
+      <div id="weightsEditor"></div>
+      <div style="display:flex; gap:6px; margin-top:8px; align-items:center;">
+        <span id="weightSumLabel" class="muted">Total: 100%</span>
+        <button id="resetWeightsBtn" style="margin-left:auto;">Reset Defaults</button>
+      </div>
+    </div>
   </div>
 
   <div class="layout" id="mainLayout">
@@ -94,16 +114,18 @@
       <table>
         <thead>
           <tr>
-            <th data-col="rank">Rank</th>
-            <th data-col="symbol">Symbol</th>
-            <th data-col="score">Score</th>
+            <th class="col-rank" data-col="rank" title="Rank by composite score">#</th>
+            <th class="col-sym" data-col="symbol">Symbol</th>
+            <th data-col="score" title="Composite weighted score (0-100)">Score</th>
             <th data-col="cmp">CMP (₹)</th>
             <th data-col="mcap_cr">MCap</th>
-            <th data-col="pb">P/B</th>
-            <th data-col="roce">ROCE%</th>
-            <th data-col="ps">P/S</th>
-            <th data-col="down_pct">Down%</th>
-            <th data-col="pe">P/E</th>
+            <th data-col="pb" title="Price to Book (Weight: 20%, lower is better)">P/B</th>
+            <th data-col="roce" title="Return on Capital / ROE % (Weight: 20%, higher is better)">ROCE%</th>
+            <th data-col="ps" title="Price to Sales (Weight: 20%, lower is better)">P/S</th>
+            <th data-col="down_pct" title="% Down from 52W High (Weight: 15%, lower is better)">Down%</th>
+            <th data-col="sales_growth" title="YoY Sales Growth % (Weight: 10%, higher is better)">SalesGr%</th>
+            <th data-col="pe" title="Trailing P/E (Weight: 10%, lower is better)">P/E</th>
+            <th data-col="de" title="Debt to Equity (Weight: 5%, lower is better)">D/E</th>
             <th>Watchlist</th>
           </tr>
         </thead>
@@ -150,7 +172,7 @@
         <button id="openIndModalBtn" style="margin-left:auto; padding:3px 9px; font-size:11.5px;">⚙ Customize MAs</button>
       </div>
 
-      <div class="ind-modal" id="indModal">
+      <div class="popover-modal" id="indModal" style="top:84px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <strong style="font-size:13px;">Customize Moving Averages</strong>
           <button id="closeIndModalBtn" style="padding:2px 7px;">✕</button>
@@ -185,6 +207,86 @@
     const WL_KEY = "nse_gems_watchlists_v1";
     let watchlists = JSON.parse(localStorage.getItem(WL_KEY) || '{"monthly_rsi":[],"weekly_rsi":[],"high_52w":[]}');
     function saveWatchlists() { localStorage.setItem(WL_KEY, JSON.stringify(watchlists)); }
+
+    // Fundamental ranking weights (matches screener.py defaults)
+    const WEIGHT_KEY = "nse_gems_weights_v1";
+    const DEFAULT_WEIGHTS = { pb: 20, roce: 20, ps: 20, down_pct: 15, sales_growth: 10, pe: 10, de: 5 };
+    const WEIGHT_LABELS = [
+      { key: "pb", label: "Low P/B", higherBetter: false },
+      { key: "roce", label: "High ROCE%", higherBetter: true },
+      { key: "ps", label: "Low P/S", higherBetter: false },
+      { key: "down_pct", label: "Low % Down from 52W High", higherBetter: false },
+      { key: "sales_growth", label: "High YoY Sales Gr%", higherBetter: true },
+      { key: "pe", label: "Low P/E", higherBetter: false },
+      { key: "de", label: "Low Debt/Eq", higherBetter: false },
+    ];
+    let weights = Object.assign({}, DEFAULT_WEIGHTS, JSON.parse(localStorage.getItem(WEIGHT_KEY) || "{}"));
+    function saveWeights() { localStorage.setItem(WEIGHT_KEY, JSON.stringify(weights)); }
+
+    function computeScoresAndRanks(rows) {
+      if (!rows.length) return rows;
+      const pctMap = {};
+      WEIGHT_LABELS.forEach(({ key, higherBetter }) => {
+        const valid = rows.map(r => r[key]).filter(v => v !== null && v !== undefined && !Number.isNaN(v)).sort((a, b) => a - b);
+        const n = valid.length;
+        pctMap[key] = rows.map(r => {
+          const v = r[key];
+          if (v === null || v === undefined || Number.isNaN(v) || n === 0) return 50.0;
+          let less = 0, equal = 0;
+          for (let i = 0; i < n; i++) {
+            if (valid[i] < v) less++;
+            else if (valid[i] === v) equal++;
+          }
+          const avgRank = less + (equal + 1) / 2.0;
+          const pct = avgRank / n;
+          return higherBetter ? pct * 100 : (1 - pct) * 100;
+        });
+      });
+
+      const totalW = Object.values(weights).reduce((a, b) => a + (Number(b) || 0), 0) || 100;
+      const scored = rows.map((r, idx) => {
+        let s = 0;
+        WEIGHT_LABELS.forEach(({ key }) => {
+          s += ((Number(weights[key]) || 0) / totalW) * pctMap[key][idx];
+        });
+        return Object.assign({}, r, { score: +s.toFixed(1) });
+      });
+
+      const byScore = scored.slice().sort((a, b) => b.score - a.score);
+      const rankLookup = {};
+      byScore.forEach((r, i) => { rankLookup[r.symbol] = i + 1; });
+      scored.forEach(r => { r.rank = rankLookup[r.symbol]; });
+      return scored;
+    }
+
+    function renderWeightsModal() {
+      const editor = document.getElementById("weightsEditor");
+      editor.innerHTML = WEIGHT_LABELS.map(w => `
+        <div class="w-row">
+          <span>${w.label}</span>
+          <input type="number" min="0" max="100" value="${weights[w.key]}" onchange="updateWeight('${w.key}', this.value)" />
+        </div>
+      `).join("");
+      const sum = Object.values(weights).reduce((a, b) => a + (Number(b) || 0), 0);
+      document.getElementById("weightSumLabel").textContent = `Total: ${sum}% (auto-normalized)`;
+      document.getElementById("openWeightsBtn").textContent =
+        `⚖ Weights (${weights.pb}/${weights.roce}/${weights.ps}/${weights.down_pct}/${weights.sales_growth}/${weights.pe}/${weights.de})`;
+    }
+
+    window.updateWeight = (key, val) => {
+      weights[key] = Math.max(0, Number(val) || 0);
+      saveWeights();
+      renderWeightsModal();
+      renderTable();
+    };
+    document.getElementById("openWeightsBtn").onclick = () => document.getElementById("weightsModal").classList.toggle("open");
+    document.getElementById("closeWeightsBtn").onclick = () => document.getElementById("weightsModal").classList.remove("open");
+    document.getElementById("resetWeightsBtn").onclick = () => {
+      weights = Object.assign({}, DEFAULT_WEIGHTS);
+      saveWeights();
+      renderWeightsModal();
+      renderTable();
+    };
 
     const IND_KEY = "nse_gems_indicators_v2";
     const DEFAULT_INDICATORS = [
@@ -228,7 +330,6 @@
       return out;
     }
 
-    // Wilder's RSI(14) with WhitespaceData prefix so logical indices match candles 1:1
     function computeRSI(bars, period = 14) {
       if (!bars.length) return [];
       const out = [{ time: bars[0].time }];
@@ -286,7 +387,7 @@
 
       const extraPills = `
         <span class="ind-pill ${extraInd.volume ? 'on' : ''}" onclick="toggleExtra('volume')">
-          <span class="dot" style="background:#3b82f6;"></span>Volume
+          <span class="dot" style="background:#3b82f6;"></span>Volume (Blue)
         </span>
         <span class="ind-pill ${extraInd.rsi ? 'on' : ''}" onclick="toggleExtra('rsi')">
           <span class="dot" style="background:#a855f7;"></span>RSI (14) [40–60]
@@ -404,9 +505,9 @@
           wickUpColor: "#22c55e", wickDownColor: "#ef4444",
         });
 
-        // Single-color blue Volume histogram (same blue for bullish & bearish days)
+        // Uniform single-color blue Volume bars
         const volumeSeries = chart.addHistogramSeries({
-          color: "rgba(59, 130, 246, 0.55)",
+          color: "#3b82f6",
           priceFormat: { type: "volume" },
           priceScaleId: "volume",
           priceLineVisible: false,
@@ -423,7 +524,6 @@
         });
         ro.observe(el);
 
-        // Synchronized RSI(14) sub-chart with 60 upper & 40 lower limits
         let rsiChart = null, rsiSeries = null, rsiRo = null;
         if (extraInd.rsi) {
           const rsiEl = document.getElementById(`rsiCanvas_${i}`);
@@ -444,25 +544,15 @@
             }),
           });
 
-          // Upper limit = 60, Lower limit = 40
           rsiSeries.createPriceLine({
-            price: 60,
-            color: "#22c55e",
-            lineWidth: 1,
-            lineStyle: LightweightCharts.LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: "60",
+            price: 60, color: "#22c55e", lineWidth: 1,
+            lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: "60",
           });
           rsiSeries.createPriceLine({
-            price: 40,
-            color: "#ef4444",
-            lineWidth: 1,
-            lineStyle: LightweightCharts.LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: "40",
+            price: 40, color: "#ef4444", lineWidth: 1,
+            lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: "40",
           });
 
-          // Lock-step zoom & scroll sync between price and RSI panes
           let syncing = false;
           chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
             if (syncing || !range) return;
@@ -493,8 +583,8 @@
       if (!currentRows.length) return;
       selectedIndex = Math.max(0, Math.min(index, currentRows.length - 1));
       const row = currentRows[selectedIndex];
-      document.getElementById("chartTitle").textContent = `${row.symbol} — ${row.name}`;
-      document.getElementById("chartMeta").textContent = `Rank #${row.rank} | Score ${row.score} | ₹${row.cmp} | ${row.sector}`;
+      document.getElementById("chartTitle").textContent = `#${row.rank} ${row.symbol} — ${row.name}`;
+      document.getElementById("chartMeta").textContent = `Score ${row.score} | ₹${row.cmp} | MCap ₹${row.mcap_cr} Cr | ${row.sector}`;
       document.getElementById("tvLink").href = `https://www.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(row.symbol)}`;
       document.getElementById("ciLink").href = `https://chartink.com/stocks/${encodeURIComponent(row.symbol.toLowerCase())}.html`;
       document.getElementById("scLink").href = `https://www.screener.in/company/${encodeURIComponent(row.symbol)}/consolidated/`;
@@ -506,18 +596,17 @@
         const bars = (DATA.charts[row.symbol] && DATA.charts[row.symbol][inst.tf]) || [];
         inst.candleSeries.setData(bars);
 
-        // Set uniform blue Volume bars (or clear if toggled off)
-        if (extraInd.volume && bars.length) {
+        const hasVol = bars.some(b => (b.volume || 0) > 0);
+        if (extraInd.volume && hasVol) {
           inst.volumeSeries.setData(bars.map(b => ({
             time: b.time,
-            value: b.volume || 0,
-            color: "rgba(59, 130, 246, 0.55)",
+            value: Number(b.volume) || 0,
+            color: "rgba(59, 130, 246, 0.78)",
           })));
         } else {
           inst.volumeSeries.setData([]);
         }
 
-        // Compute & plot RSI(14)
         if (inst.rsiSeries && bars.length) {
           const rsiData = computeRSI(bars, 14);
           inst.rsiSeries.setData(rsiData);
@@ -530,7 +619,9 @@
 
         const paneInfo = document.getElementById(`paneInfo_${i}`);
         if (paneInfo && bars.length) {
-          paneInfo.textContent = `${bars[0].time} → ${bars[bars.length - 1].time} (${bars.length} bars)`;
+          paneInfo.innerHTML = hasVol
+            ? `${bars[0].time} → ${bars[bars.length - 1].time} (${bars.length} bars)`
+            : `<span class="warn-badge">⚠ Run GitHub Action once to load Volume &amp; 3Q data</span>`;
         }
 
         indicators.forEach((ind) => {
@@ -597,7 +688,7 @@
           </tbody>
         </table>`;
       }
-      qTooltip.innerHTML = `<div class="qt-title">${row.symbol} — Past ${qs.length || 3} Quarters</div>${bodyHtml}`;
+      qTooltip.innerHTML = `<div class="qt-title">#${row.rank} ${row.symbol} — Past ${qs.length || 3} Quarters</div>${bodyHtml}`;
       qTooltip.style.display = "block";
       moveQTooltip(e);
     };
@@ -611,7 +702,8 @@
     window.hideQTooltip = () => { qTooltip.style.display = "none"; };
 
     function renderTable() {
-      const base = (DATA.screens[activeTab] || []).slice();
+      const rawBase = (DATA.screens[activeTab] || []).slice();
+      const base = computeScoresAndRanks(rawBase);
       const wl = watchlists[activeTab];
       document.getElementById("wlFilterBtn").textContent = watchlistOnly
         ? `Showing Watchlist (${wl.length}) — Show All`
@@ -629,9 +721,11 @@
       const tbody = document.getElementById("tbody");
       tbody.innerHTML = rows.map((r, i) => {
         const inWl = wl.includes(r.symbol);
+        const sg = r.sales_growth;
+        const sgStr = sg === null || sg === undefined ? "-" : `<span class="${sg > 0 ? 'pos' : sg < 0 ? 'neg' : ''}">${sg > 0 ? '+' : ''}${sg}%</span>`;
         return `<tr onclick="loadChart(${i})" class="${i === selectedIndex ? 'selected' : ''}">
-          <td>${r.rank}</td>
-          <td class="sym-link" onmouseenter="showQTooltip(${i}, event)" onmousemove="moveQTooltip(event)" onmouseleave="hideQTooltip()">${r.symbol}</td>
+          <td class="col-rank"><strong>${r.rank}</strong></td>
+          <td class="col-sym sym-link" onmouseenter="showQTooltip(${i}, event)" onmousemove="moveQTooltip(event)" onmouseleave="hideQTooltip()">${r.symbol}</td>
           <td><strong>${r.score}</strong></td>
           <td>${r.cmp}</td>
           <td>${r.mcap_cr}</td>
@@ -639,7 +733,9 @@
           <td>${r.roce ?? '-'}</td>
           <td>${r.ps ?? '-'}</td>
           <td>${r.down_pct}%</td>
+          <td>${sgStr}</td>
           <td>${r.pe ?? '-'}</td>
+          <td>${r.de ?? '-'}</td>
           <td><button class="wl-btn ${inWl ? 'saved' : ''}" onclick="toggleWatchlist('${r.symbol}', event)">${inWl ? '✓ Remove' : '+ Add'}</button></td>
         </tr>`;
       }).join("");
@@ -713,6 +809,7 @@
       if (e.key === "ArrowDown") { e.preventDefault(); loadChart(selectedIndex - 1); }
     });
 
+    renderWeightsModal();
     renderIndicatorControls();
     rebuildChartGrid();
     fetch("data.json?t=" + Date.now())
