@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import time
 from datetime import datetime, timezone, timedelta
 import numpy as np
@@ -13,10 +14,11 @@ MAX_MCAP_CR = 20000
 MIN_PRICE = 20.0
 BATCH_SIZE = 150
 IST = timezone(timedelta(hours=5, minutes=30))
+SYMBOLS_CACHE_FILE = "nse_symbols.json"
 
 
 def get_all_nse_symbols():
-    """Download the official NSE equity list with browser headers + backup URL."""
+    """Download official NSE equity list with session cookies + local cache fallback."""
     urls = [
         "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv",
         "https://archives.nseindia.com/content/equities/EQUITY_L.csv",
@@ -27,9 +29,16 @@ def get_all_nse_symbols():
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": "https://www.nseindia.com/",
     }
+    session = requests.Session()
+    session.headers.update(headers)
+    try:
+        session.get("https://www.nseindia.com", timeout=15)
+    except Exception:
+        pass
+
     for url in urls:
         try:
-            resp = requests.get(url, headers=headers, timeout=30)
+            resp = session.get(url, timeout=30)
             resp.raise_for_status()
             df = pd.read_csv(io.StringIO(resp.text))
             df.columns = [c.strip().upper() for c in df.columns]
@@ -37,10 +46,20 @@ def get_all_nse_symbols():
                 df = df[df["SERIES"].str.strip() == "EQ"]
             symbols = [f"{s.strip()}.NS" for s in df["SYMBOL"].dropna().unique()]
             if len(symbols) > 500:
-                print(f"Loaded {len(symbols)} NSE EQ symbols.")
+                print(f"Loaded {len(symbols)} NSE EQ symbols from NSE.")
+                with open(SYMBOLS_CACHE_FILE, "w", encoding="utf-8") as f:
+                    json.dump(symbols, f)
                 return symbols
         except Exception as e:
             print(f"Source failed ({url}): {e}")
+
+    if os.path.exists(SYMBOLS_CACHE_FILE):
+        with open(SYMBOLS_CACHE_FILE, "r", encoding="utf-8") as f:
+            symbols = json.load(f)
+        if len(symbols) > 500:
+            print(f"Loaded {len(symbols)} NSE EQ symbols from cached {SYMBOLS_CACHE_FILE}.")
+            return symbols
+
     raise RuntimeError("Could not download NSE equity symbol list.")
 
 
