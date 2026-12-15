@@ -160,7 +160,7 @@ def extract_quarterly_metrics(ticker_obj):
 
 
 def fetch_fundamentals(ticker_ns):
-    """Pull fundamental metrics + industry + past 3 quarters via yfinance."""
+    """Pull fundamental metrics + industry + past 3 quarters for a passing stock via yfinance."""
     try:
         t = yf.Ticker(ticker_ns)
         info = t.info or {}
