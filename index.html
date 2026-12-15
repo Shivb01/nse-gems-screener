@@ -11,11 +11,13 @@
     body { margin: 0; background: var(--bg); color: var(--text); overflow-x: hidden; }
     header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; }
     .tabs { display: flex; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; align-items: center; position: relative; }
-    button, select, input, a.ext-btn { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; }
-    input { cursor: text; }
+    button, select, input, textarea, a.ext-btn { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 12px; text-decoration: none; display: inline-flex; align-items: center; white-space: nowrap; }
+    input, textarea { cursor: text; }
     button.active { background: var(--accent); color: #0f172a; font-weight: 600; border-color: var(--accent); }
 
-    /* Mobile-only sticky List / Chart switcher bar */
+    .webview-banner { display: none; padding: 7px 14px; background: #422006; border-bottom: 1px solid #a16207; color: #fef08a; font-size: 12px; justify-content: space-between; align-items: center; gap: 8px; }
+    .webview-banner.show { display: flex; }
+
     .mobile-bar { display: none; }
 
     .layout { display: grid; grid-template-columns: 1.3fr 1fr; height: calc(100vh - 98px); }
@@ -29,7 +31,6 @@
     th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; background: var(--bg); }
     th { position: sticky; top: 0; background: var(--card); cursor: pointer; user-select: none; z-index: 3; }
 
-    /* Freeze Rank (#) and Symbol columns on the left */
     th.col-rank, td.col-rank { position: sticky; left: 0; text-align: center; width: 38px; min-width: 38px; max-width: 38px; z-index: 2; }
     th.col-sym, td.col-sym { position: sticky; left: 38px; text-align: left; min-width: 92px; border-right: 1px solid var(--border); z-index: 2; }
     th.col-rank, th.col-sym { z-index: 5; background: var(--card); }
@@ -63,14 +64,13 @@
     .muted { color: var(--muted); font-size: 12px; }
     .warn-badge { color: #fbbf24; font-weight: 600; }
 
-    /* Inline 3-Quarter card shown on mobile & tap */
     .mobile-q-card { display: none; background: #0b1220; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
     .mobile-q-card.show { display: block; }
     .mobile-q-card table { width: 100%; min-width: 0; font-size: 11.5px; }
     .mobile-q-card th, .mobile-q-card td { padding: 4px 6px; background: transparent; position: static; border-bottom: 1px solid #1e293b; }
     .mobile-q-card th:first-child, .mobile-q-card td:first-child { text-align: left; }
 
-    .popover-modal { position: absolute; top: 44px; right: 16px; z-index: 40; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: min(340px, 92vw); box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
+    .popover-modal { position: absolute; top: 44px; right: 16px; z-index: 40; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: min(360px, 92vw); box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
     .popover-modal.open { display: block; }
     .ind-row { display: grid; grid-template-columns: 22px 68px 64px 36px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
     .w-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12px; }
@@ -89,7 +89,6 @@
     .neg { color: var(--red); font-weight: 600; }
     .turn { color: var(--accent); font-weight: 600; }
 
-    /* ── Mobile Phone Optimization (<= 960px) ───────────────────────────── */
     @media (max-width: 960px) {
       .desktop-hint { display: none; }
       header { padding: 8px 12px; }
@@ -124,6 +123,11 @@
   </style>
 </head>
 <body>
+  <div class="webview-banner" id="webviewBanner">
+    <span>⚠ In-app browser detected — tap <strong>⋮ → Open in Chrome / Safari</strong> so your watchlist stays permanently saved.</span>
+    <button onclick="document.getElementById('webviewBanner').classList.remove('show')" style="padding:2px 7px;">✕</button>
+  </div>
+
   <header>
     <div><strong>NSE Small-Cap Gems Screener</strong> <span id="updated" class="muted">Loading...</span></div>
     <div class="muted desktop-hint">Hover symbol for 3Q financials • <strong>▲ Up</strong> = next stock, <strong>▼ Down</strong> = previous • Scroll/drag chart to pan</div>
@@ -139,10 +143,10 @@
       </select>
       <button id="openWeightsBtn">⚖ Weights</button>
       <button id="wlFilterBtn">Watchlist (0)</button>
+      <button id="openSyncBtn" title="Backup, transfer, or sync watchlists across devices">☁ Sync</button>
     </span>
   </div>
 
-  <!-- Mobile View Switcher (visible on screens <= 960px) -->
   <div class="mobile-bar">
     <div style="display:flex; gap:6px;">
       <button id="mobListBtn" class="active" onclick="setMobilePane('list')">📋 List</button>
@@ -151,6 +155,32 @@
     <div style="display:flex; gap:6px;">
       <button onclick="loadChart(selectedIndex - 1, false)">▼ Prev</button>
       <button onclick="loadChart(selectedIndex + 1, false)">▲ Next</button>
+    </div>
+  </div>
+
+  <!-- Watchlist Backup & Cross-Device Sync Modal -->
+  <div class="popover-modal" id="syncModal" style="top:92px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <strong style="font-size:13px;">Watchlist Persistence &amp; Sync</strong>
+      <button id="closeSyncBtn" style="padding:2px 7px;">✕</button>
+    </div>
+    <div id="storageStatus" class="muted" style="margin-bottom:8px;"></div>
+
+    <div style="font-size:11.5px; font-weight:600; margin-bottom:4px;">1. Copy / Paste Transfer (Phone ↔ Laptop)</div>
+    <textarea id="wlTransferBox" rows="3" style="width:100%; font-size:11px; white-space:pre-wrap; margin-bottom:6px;"></textarea>
+    <div style="display:flex; gap:6px; margin-bottom:10px;">
+      <button id="copyWlBtn">Copy Code</button>
+      <button id="importWlBtn">Restore from Text</button>
+    </div>
+
+    <div style="border-top:1px solid var(--border); padding-top:8px;">
+      <div style="font-size:11.5px; font-weight:600; margin-bottom:4px;">2. Optional Auto-Sync to GitHub Repo</div>
+      <div class="muted" style="font-size:11px; margin-bottom:6px;">Paste a GitHub Fine-Grained Token (Contents: Read &amp; Write on <code>Shivb01/nse-gems-screener</code>) to auto-save <code>watchlists.json</code> across all devices:</div>
+      <div style="display:flex; gap:6px;">
+        <input type="password" id="ghTokenInput" placeholder="github_pat_..." style="flex:1; min-width:0;" />
+        <button id="saveGhTokenBtn">Save &amp; Sync</button>
+      </div>
+      <div id="ghSyncStatus" class="muted" style="font-size:11px; margin-top:4px;"></div>
     </div>
   </div>
 
@@ -226,7 +256,6 @@
         </div>
       </div>
 
-      <!-- Inline 3-Quarter Financials Card (auto-shown on mobile & toggleable on desktop) -->
       <div class="mobile-q-card" id="inlineQCard"></div>
 
       <div class="ind-bar">
@@ -266,11 +295,235 @@
     let selectedIndex = -1;
     let currentRows = [];
     let chartInstances = [];
-    let inlineQOpen = window.innerWidth <= 960; // Auto-open 3Q card on mobile
+    let inlineQOpen = window.innerWidth <= 960;
 
+    // Detect restrictive mobile in-app WebViews (Google/Gemini/WhatsApp/Instagram/FB)
+    const ua = navigator.userAgent || "";
+    if (/; wv\)|FBAN|FBAV|Instagram|GSA\/|Line\/|Twitter/i.test(ua)) {
+      document.getElementById("webviewBanner").classList.add("show");
+    }
+
+    // ── 4-Layer Resilient Watchlist Persistence ─────────────────────────────
     const WL_KEY = "nse_gems_watchlists_v1";
-    let watchlists = JSON.parse(localStorage.getItem(WL_KEY) || '{"monthly_rsi":[],"weekly_rsi":[],"high_52w":[]}');
-    function saveWatchlists() { localStorage.setItem(WL_KEY, JSON.stringify(watchlists)); }
+    const WNAME_PREFIX = "__NSE_GEMS_WL__:";
+    const GH_TOKEN_KEY = "nse_gems_gh_token_v1";
+    const GH_REPO = "Shivb01/nse-gems-screener";
+    const GH_WL_PATH = "watchlists.json";
+
+    function normalizeWatchlists(raw) {
+      const obj = (raw && typeof raw === "object") ? raw : {};
+      const clean = (arr) => Array.isArray(arr) ? [...new Set(arr.map(s => String(s).trim().toUpperCase()).filter(Boolean))] : [];
+      return {
+        monthly_rsi: clean(obj.monthly_rsi),
+        weekly_rsi: clean(obj.weekly_rsi),
+        high_52w: clean(obj.high_52w),
+      };
+    }
+
+    function totalWlCount(wl) {
+      return (wl.monthly_rsi?.length || 0) + (wl.weekly_rsi?.length || 0) + (wl.high_52w?.length || 0);
+    }
+
+    function mergeWatchlists(a, b) {
+      const na = normalizeWatchlists(a), nb = normalizeWatchlists(b);
+      return {
+        monthly_rsi: [...new Set([...na.monthly_rsi, ...nb.monthly_rsi])],
+        weekly_rsi: [...new Set([...na.weekly_rsi, ...nb.weekly_rsi])],
+        high_52w: [...new Set([...na.high_52w, ...nb.high_52w])],
+      };
+    }
+
+    function readCookieWL() {
+      try {
+        const match = document.cookie.split("; ").find(r => r.startsWith("nse_gems_wl="));
+        if (!match) return null;
+        return normalizeWatchlists(JSON.parse(decodeURIComponent(match.split("=")[1])));
+      } catch (e) { return null; }
+    }
+
+    function writeCookieWL(wl) {
+      try {
+        const encoded = encodeURIComponent(JSON.stringify(wl));
+        document.cookie = `nse_gems_wl=${encoded}; max-age=31536000; path=/; SameSite=Lax`;
+      } catch (e) {}
+    }
+
+    function readWindowNameWL() {
+      try {
+        if (window.name && window.name.startsWith(WNAME_PREFIX)) {
+          return normalizeWatchlists(JSON.parse(window.name.slice(WNAME_PREFIX.length)));
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function writeWindowNameWL(wl) {
+      try { window.name = WNAME_PREFIX + JSON.stringify(wl); } catch (e) {}
+    }
+
+    function openIDB() {
+      return new Promise((resolve) => {
+        try {
+          if (!window.indexedDB) return resolve(null);
+          const req = indexedDB.open("nse_gems_db", 1);
+          req.onupgradeneeded = () => {
+            if (!req.result.objectStoreNames.contains("kv")) req.result.createObjectStore("kv");
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+    }
+
+    async function readIDBWL() {
+      const db = await openIDB();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction("kv", "readonly");
+          const getReq = tx.objectStore("kv").get(WL_KEY);
+          getReq.onsuccess = () => resolve(getReq.result ? normalizeWatchlists(getReq.result) : null);
+          getReq.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+    }
+
+    async function writeIDBWL(wl) {
+      const db = await openIDB();
+      if (!db) return;
+      try {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(wl, WL_KEY);
+      } catch (e) {}
+    }
+
+    function loadInitialWatchlists() {
+      let fromLS = null;
+      try {
+        const raw = localStorage.getItem(WL_KEY);
+        if (raw) fromLS = normalizeWatchlists(JSON.parse(raw));
+      } catch (e) {}
+      const fromWN = readWindowNameWL();
+      const fromCK = readCookieWL();
+      return mergeWatchlists(mergeWatchlists(fromLS, fromWN), fromCK);
+    }
+
+    let watchlists = loadInitialWatchlists();
+
+    // Optional GitHub repo sync (watchlists.json)
+    async function pushWatchlistsToGitHub(wl) {
+      const token = (localStorage.getItem(GH_TOKEN_KEY) || "").trim();
+      if (!token) return;
+      const statusEl = document.getElementById("ghSyncStatus");
+      try {
+        if (statusEl) statusEl.textContent = "Syncing to GitHub...";
+        const apiUrl = `https://api.github.com/repos/${GH_REPO}/contents/${GH_WL_PATH}`;
+        const headers = {
+          "Authorization": `Bearer ${token}`,
+          "Accept": "application/vnd.github+json",
+          "Content-Type": "application/json",
+        };
+        let sha = undefined;
+        const getRes = await fetch(apiUrl + "?t=" + Date.now(), { headers });
+        if (getRes.ok) {
+          const meta = await getRes.json();
+          sha = meta.sha;
+        }
+        const contentB64 = btoa(unescape(encodeURIComponent(JSON.stringify(wl, null, 2))));
+        const putRes = await fetch(apiUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            message: "Update watchlists.json",
+            content: contentB64,
+            ...(sha ? { sha } : {}),
+          }),
+        });
+        if (statusEl) {
+          statusEl.textContent = putRes.ok ? "✓ Synced to GitHub watchlists.json" : `GitHub sync error (${putRes.status})`;
+        }
+      } catch (e) {
+        if (statusEl) statusEl.textContent = "GitHub sync network error";
+      }
+    }
+
+    async function pullWatchlistsFromGitHub() {
+      try {
+        const res = await fetch(`${GH_WL_PATH}?t=${Date.now()}`);
+        if (!res.ok) return null;
+        return normalizeWatchlists(await res.json());
+      } catch (e) { return null; }
+    }
+
+    function saveWatchlists(syncRemote = true) {
+      watchlists = normalizeWatchlists(watchlists);
+      let lsOk = false;
+      try {
+        localStorage.setItem(WL_KEY, JSON.stringify(watchlists));
+        lsOk = localStorage.getItem(WL_KEY) !== null;
+      } catch (e) {}
+      writeWindowNameWL(watchlists);
+      writeCookieWL(watchlists);
+      writeIDBWL(watchlists);
+      updateSyncModalUI(lsOk);
+      if (syncRemote) pushWatchlistsToGitHub(watchlists);
+    }
+
+    function updateSyncModalUI(lsOk = true) {
+      const box = document.getElementById("wlTransferBox");
+      if (box) box.value = JSON.stringify(watchlists);
+      const st = document.getElementById("storageStatus");
+      if (st) {
+        st.innerHTML = lsOk
+          ? `Active storage: <strong>LocalStorage + IndexedDB + Cookie + Session</strong> (${totalWlCount(watchlists)} saved)`
+          : `<span class="warn-badge">LocalStorage restricted — using IndexedDB + Cookie + Session backup</span>`;
+      }
+    }
+
+    // Hydrate from IndexedDB and/or GitHub watchlists.json on page load
+    (async () => {
+      const idbWL = await readIDBWL();
+      const ghWL = await pullWatchlistsFromGitHub();
+      const merged = mergeWatchlists(mergeWatchlists(watchlists, idbWL), ghWL);
+      if (totalWlCount(merged) > totalWlCount(watchlists)) {
+        watchlists = merged;
+        saveWatchlists(false);
+        if (DATA) renderTable(false);
+      } else {
+        saveWatchlists(false);
+      }
+    })();
+
+    document.getElementById("openSyncBtn").onclick = () => {
+      updateSyncModalUI();
+      const tok = localStorage.getItem(GH_TOKEN_KEY) || "";
+      document.getElementById("ghTokenInput").value = tok;
+      document.getElementById("syncModal").classList.toggle("open");
+    };
+    document.getElementById("closeSyncBtn").onclick = () => document.getElementById("syncModal").classList.remove("open");
+    document.getElementById("copyWlBtn").onclick = () => {
+      const box = document.getElementById("wlTransferBox");
+      box.select();
+      navigator.clipboard?.writeText(box.value);
+      document.getElementById("copyWlBtn").textContent = "✓ Copied";
+      setTimeout(() => { document.getElementById("copyWlBtn").textContent = "Copy Code"; }, 1500);
+    };
+    document.getElementById("importWlBtn").onclick = () => {
+      try {
+        const parsed = normalizeWatchlists(JSON.parse(document.getElementById("wlTransferBox").value));
+        watchlists = parsed;
+        saveWatchlists(true);
+        if (DATA) renderTable(false);
+        alert(`Restored ${totalWlCount(watchlists)} watchlist symbols!`);
+      } catch (e) {
+        alert("Invalid watchlist code. Paste the exact JSON code copied from your other device.");
+      }
+    };
+    document.getElementById("saveGhTokenBtn").onclick = () => {
+      const val = document.getElementById("ghTokenInput").value.trim();
+      try { localStorage.setItem(GH_TOKEN_KEY, val); } catch (e) {}
+      pushWatchlistsToGitHub(watchlists);
+    };
 
     window.setMobilePane = (pane) => {
       const layout = document.getElementById("mainLayout");
@@ -295,7 +548,7 @@
       { key: "de", label: "Low Debt/Eq", higherBetter: false },
     ];
     let weights = Object.assign({}, DEFAULT_WEIGHTS, JSON.parse(localStorage.getItem(WEIGHT_KEY) || "{}"));
-    function saveWeights() { localStorage.setItem(WEIGHT_KEY, JSON.stringify(weights)); }
+    function saveWeights() { try { localStorage.setItem(WEIGHT_KEY, JSON.stringify(weights)); } catch (e) {} }
 
     function computeScoresAndRanks(rows) {
       if (!rows.length) return rows;
@@ -350,7 +603,7 @@
       weights[key] = Math.max(0, Number(val) || 0);
       saveWeights();
       renderWeightsModal();
-      renderTable();
+      renderTable(true);
     };
     document.getElementById("openWeightsBtn").onclick = () => document.getElementById("weightsModal").classList.toggle("open");
     document.getElementById("closeWeightsBtn").onclick = () => document.getElementById("weightsModal").classList.remove("open");
@@ -358,7 +611,7 @@
       weights = Object.assign({}, DEFAULT_WEIGHTS);
       saveWeights();
       renderWeightsModal();
-      renderTable();
+      renderTable(true);
     };
 
     const IND_KEY = "nse_gems_indicators_v2";
@@ -373,8 +626,10 @@
     let extraInd = JSON.parse(localStorage.getItem(EXTRA_KEY) || '{"volume":true,"rsi":true}');
     let indicators = JSON.parse(localStorage.getItem(IND_KEY) || "null") || JSON.parse(JSON.stringify(DEFAULT_INDICATORS));
     function saveIndicators() {
-      localStorage.setItem(IND_KEY, JSON.stringify(indicators));
-      localStorage.setItem(EXTRA_KEY, JSON.stringify(extraInd));
+      try {
+        localStorage.setItem(IND_KEY, JSON.stringify(indicators));
+        localStorage.setItem(EXTRA_KEY, JSON.stringify(extraInd));
+      } catch (e) {}
     }
 
     function computeSMA(bars, period) {
@@ -691,7 +946,6 @@
       document.getElementById("ciLink").href = `https://chartink.com/stocks/${encodeURIComponent(row.symbol.toLowerCase())}.html`;
       document.getElementById("scLink").href = `https://www.screener.in/company/${encodeURIComponent(row.symbol)}/consolidated/`;
 
-      // Update inline 3-Quarter card (always visible on mobile, toggleable on desktop)
       const inlineCard = document.getElementById("inlineQCard");
       inlineCard.innerHTML = buildQuarterlyHtml(row, false);
       inlineCard.classList.toggle("show", inlineQOpen);
@@ -762,17 +1016,18 @@
 
     function toggleWatchlist(symbol, e) {
       e.stopPropagation();
+      const sym = String(symbol).trim().toUpperCase();
       const list = watchlists[activeTab];
-      const idx = list.indexOf(symbol);
+      const idx = list.indexOf(sym);
       if (idx >= 0) list.splice(idx, 1);
-      else list.push(symbol);
-      saveWatchlists();
-      renderTable();
+      else list.push(sym);
+      saveWatchlists(true);
+      renderTable(false); // Keep current selected chart without jumping back to row 0
     }
 
     const qTooltip = document.getElementById("qTooltip");
     window.showQTooltip = (idx, e) => {
-      if (window.innerWidth <= 960) return; // Mobile uses inline card instead of hover tooltip
+      if (window.innerWidth <= 960) return;
       const row = currentRows[idx];
       if (!row) return;
       qTooltip.innerHTML = buildQuarterlyHtml(row, true);
@@ -797,18 +1052,22 @@
         inds.map(ind => `<option value="${ind}" ${ind === industryFilter ? "selected" : ""}>${ind} (${counts[ind]})</option>`).join("");
     }
 
-    function renderTable() {
+    function renderTable(resetSelection = true) {
+      const prevSymbol = (!resetSelection && selectedIndex >= 0 && currentRows[selectedIndex])
+        ? currentRows[selectedIndex].symbol
+        : null;
+
       const rawBase = (DATA.screens[activeTab] || []).slice();
       const base = computeScoresAndRanks(rawBase);
       populateIndustryDropdown(base);
 
-      const wl = watchlists[activeTab];
+      const wl = watchlists[activeTab] || [];
       document.getElementById("wlFilterBtn").textContent = watchlistOnly
         ? `Watchlist (${wl.length}) ✓`
         : `Watchlist (${wl.length})`;
 
       let rows = base;
-      if (watchlistOnly) rows = rows.filter(r => wl.includes(r.symbol));
+      if (watchlistOnly) rows = rows.filter(r => wl.includes(r.symbol.toUpperCase()));
       if (industryFilter) rows = rows.filter(r => r.industry === industryFilter);
 
       rows.sort((a, b) => {
@@ -819,9 +1078,16 @@
       });
       currentRows = rows;
 
+      if (prevSymbol) {
+        const foundIdx = rows.findIndex(r => r.symbol === prevSymbol);
+        selectedIndex = foundIdx >= 0 ? foundIdx : (rows.length ? 0 : -1);
+      } else {
+        selectedIndex = rows.length ? 0 : -1;
+      }
+
       const tbody = document.getElementById("tbody");
       tbody.innerHTML = rows.map((r, i) => {
-        const inWl = wl.includes(r.symbol);
+        const inWl = wl.includes(r.symbol.toUpperCase());
         const sg = r.sales_growth;
         const sgStr = sg === null || sg === undefined ? "-" : `<span class="${sg > 0 ? 'pos' : sg < 0 ? 'neg' : ''}">${sg > 0 ? '+' : ''}${sg}%</span>`;
         return `<tr onclick="loadChart(${i}, true)" class="${i === selectedIndex ? 'selected' : ''}">
@@ -842,7 +1108,7 @@
         </tr>`;
       }).join("");
 
-      if (rows.length) loadChart(0, false);
+      if (rows.length && selectedIndex >= 0) loadChart(selectedIndex, false);
     }
 
     document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -853,14 +1119,14 @@
         industryFilter = "";
         selectedIndex = -1;
         setMobilePane("list");
-        renderTable();
+        renderTable(true);
       };
     });
 
     document.getElementById("indFilterSelect").onchange = (e) => {
       industryFilter = e.target.value;
       selectedIndex = -1;
-      renderTable();
+      renderTable(true);
     };
 
     document.querySelectorAll("th[data-col]").forEach(th => {
@@ -868,11 +1134,11 @@
         const col = th.dataset.col;
         if (sortCol === col) sortAsc = !sortAsc;
         else { sortCol = col; sortAsc = ["rank", "symbol", "industry"].includes(col); }
-        renderTable();
+        renderTable(false);
       };
     });
 
-    document.getElementById("wlFilterBtn").onclick = () => { watchlistOnly = !watchlistOnly; renderTable(); };
+    document.getElementById("wlFilterBtn").onclick = () => { watchlistOnly = !watchlistOnly; renderTable(true); };
 
     document.querySelectorAll(".view-btn").forEach(btn => {
       btn.onclick = () => {
@@ -914,7 +1180,7 @@
     document.getElementById("nextBtn").onclick = () => loadChart(selectedIndex + 1, false);
     document.getElementById("prevBtn").onclick = () => loadChart(selectedIndex - 1, false);
     document.addEventListener("keydown", (e) => {
-      if (["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
       if (e.key === "ArrowUp") { e.preventDefault(); loadChart(selectedIndex + 1, false); }
       if (e.key === "ArrowDown") { e.preventDefault(); loadChart(selectedIndex - 1, false); }
     });
@@ -927,7 +1193,7 @@
       .then(d => {
         DATA = d;
         document.getElementById("updated").textContent = `Updated: ${d.updated_at}`;
-        renderTable();
+        renderTable(true);
       })
       .catch(() => { document.getElementById("updated").textContent = "Run GitHub Action once to generate data.json"; });
   </script>
