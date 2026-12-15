@@ -160,7 +160,7 @@ def extract_quarterly_metrics(ticker_obj):
 
 
 def fetch_fundamentals(ticker_ns):
-    """Pull fundamental metrics + past 3 quarters for a passing stock via yfinance."""
+    """Pull fundamental metrics + industry + past 3 quarters via yfinance."""
     try:
         t = yf.Ticker(ticker_ns)
         info = t.info or {}
@@ -185,10 +185,13 @@ def fetch_fundamentals(ticker_ns):
         rev_growth = info.get("revenueGrowth")
         de = info.get("debtToEquity")
         quarters = extract_quarterly_metrics(t)
+        sector = info.get("sector") or "Other"
+        industry = info.get("industry") or sector
 
         return {
             "name": info.get("shortName") or ticker_ns.replace(".NS", ""),
-            "sector": info.get("sector") or "Other",
+            "sector": sector,
+            "industry": industry,
             "mcap_cr": round(mcap_cr, 1),
             "pb": round(pb, 2) if pb and pb > 0 else None,
             "roce": roce,
