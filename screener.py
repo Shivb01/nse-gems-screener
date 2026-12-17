@@ -63,6 +63,43 @@ def get_all_nse_symbols():
     raise RuntimeError("Could not download NSE equity symbol list.")
 
 
+def append_today_bar_if_missing(sdf, ticker_obj):
+    """If today's IST trading candle isn't in yf.download history yet, append it from fast_info."""
+    try:
+        now_ist = datetime.now(IST)
+        if now_ist.weekday() >= 5:
+            return sdf
+        today_str = now_ist.strftime("%Y-%m-%d")
+        last_bar_str = pd.Timestamp(sdf.index[-1]).strftime("%Y-%m-%d")
+        if last_bar_str >= today_str:
+            return sdf
+
+        fi = ticker_obj.fast_info
+        last_p = fi.get("lastPrice") or fi.get("regularMarketPrice")
+        open_p = fi.get("open") or last_p
+        high_p = fi.get("dayHigh") or last_p
+        low_p = fi.get("dayLow") or last_p
+        vol = fi.get("lastVolume") or 0
+        prev_close = float(sdf["Close"].iloc[-1])
+
+        # Only append if today's session actually traded (price/open moved from yesterday)
+        if last_p and (abs(float(last_p) - prev_close) > 1e-4 or abs(float(open_p) - prev_close) > 1e-4):
+            new_idx = pd.Timestamp(today_str)
+            if sdf.index.tz is not None:
+                new_idx = new_idx.tz_localize(sdf.index.tz)
+            sdf.loc[new_idx] = {
+                "Open": float(open_p),
+                "High": float(max(high_p, open_p, last_p)),
+                "Low": float(min(low_p, open_p, last_p)),
+                "Close": float(last_p),
+                "Volume": float(vol),
+            }
+            sdf = sdf.sort_index()
+    except Exception:
+        pass
+    return sdf
+
+
 def calc_rsi(series, period=14):
     """Standard Wilder's RSI(14)."""
     delta = series.diff()
@@ -159,25 +196,26 @@ def extract_quarterly_metrics(ticker_obj):
         return []
 
 
-def fetch_fundamentals(ticker_ns):
-    """Pull fundamental metrics + industry + past 3 quarters for a passing stock via yfinance."""
+def fetch_fundamentals_and_refresh(ticker_ns, daily_df):
+    """Refresh today's candle if needed, then pull fundamentals + industry + past 3 quarters."""
     try:
         t = yf.Ticker(ticker_ns)
+        daily_df = append_today_bar_if_missing(daily_df, t)
         info = t.info or {}
 
         mcap_inr = info.get("marketCap")
         if not mcap_inr:
-            return None
+            return None, daily_df
         mcap_cr = mcap_inr / 1e7
 
         if not (MIN_MCAP_CR <= mcap_cr <= MAX_MCAP_CR):
-            return None
+            return None, daily_df
 
         roce = info.get("returnOnEquity")
         if roce is not None:
             roce = round(roce * 100, 2)
         if roce is None or roce <= 0:
-            return None
+            return None, daily_df
 
         pb = info.get("priceToBook")
         ps = info.get("priceToSalesTrailing12Months")
@@ -200,9 +238,9 @@ def fetch_fundamentals(ticker_ns):
             "pe": round(pe, 2) if pe and pe > 0 else None,
             "de": round(de / 100, 2) if de is not None else None,
             "quarters": quarters,
-        }
+        }, daily_df
     except Exception:
-        return None
+        return None, daily_df
 
 
 def score_and_rank(records):
@@ -237,8 +275,8 @@ def score_and_rank(records):
 def main():
     symbols = get_all_nse_symbols()
 
-    passed = {"monthly_rsi": [], "weekly_rsi": [], "high_52w": []}
-    tech_cache = {}
+    raw_dfs = {}
+    candidates = set()
 
     for i in range(0, len(symbols), BATCH_SIZE):
         batch = symbols[i : i + BATCH_SIZE]
@@ -259,57 +297,79 @@ def main():
 
         for sym in batch:
             try:
-                sdf = raw[sym].dropna() if len(batch) > 1 else raw.dropna()
+                sdf = raw[sym].dropna().copy() if len(batch) > 1 else raw.dropna().copy()
                 if len(sdf) < 200:
                     continue
-
                 last_close = float(sdf["Close"].iloc[-1])
-                if last_close < MIN_PRICE:
+                if last_close < MIN_PRICE * 0.9:
                     continue
 
                 high_52w = float(sdf["High"].tail(252).max())
-                down_pct = round(((high_52w - last_close) / high_52w) * 100, 2)
-                hit_52w = last_close > (0.80 * high_52w)
+                near_52w = last_close > (0.76 * high_52w)
 
                 w_df = resample_ohlc(sdf, "W-FRI")
                 w_rsi = calc_rsi(w_df["Close"], 14)
-                hit_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 60 and w_rsi.iloc[-2] <= 60
+                near_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 56
 
                 m_df = resample_ohlc(sdf, "ME")
                 m_rsi = calc_rsi(m_df["Close"], 14)
-                hit_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 60 and m_rsi.iloc[-2] <= 60
+                near_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 56
 
-                if hit_monthly or hit_weekly or hit_52w:
+                if near_monthly or near_weekly or near_52w:
                     clean_sym = sym.replace(".NS", "")
-                    if hit_monthly:
-                        passed["monthly_rsi"].append(clean_sym)
-                    if hit_weekly:
-                        passed["weekly_rsi"].append(clean_sym)
-                    if hit_52w:
-                        passed["high_52w"].append(clean_sym)
-
-                    tech_cache[clean_sym] = {
-                        "symbol": clean_sym,
-                        "ticker_ns": sym,
-                        "cmp": round(last_close, 2),
-                        "down_pct": down_pct,
-                        "rsi_w": round(float(w_rsi.iloc[-1]), 1) if pd.notna(w_rsi.iloc[-1]) else None,
-                        "rsi_m": round(float(m_rsi.iloc[-1]), 1) if pd.notna(m_rsi.iloc[-1]) else None,
-                        "candles_d": format_candles(sdf, 500),
-                        "candles_w": format_candles(w_df, 260),
-                        "candles_m": format_candles(m_df, 120),
-                    }
+                    candidates.add(clean_sym)
+                    raw_dfs[clean_sym] = (sym, sdf)
             except Exception:
                 continue
 
-    unique_syms = list(tech_cache.keys())
-    print(f"Fetching fundamentals & quarterly numbers for {len(unique_syms)} passing stocks...")
+    print(f"Refreshing today's session bars & fundamentals for {len(candidates)} candidate stocks...")
+    passed = {"monthly_rsi": [], "weekly_rsi": [], "high_52w": []}
+    tech_cache = {}
     fund_map = {}
-    for sym in unique_syms:
-        f = fetch_fundamentals(tech_cache[sym]["ticker_ns"])
-        if f:
-            fund_map[sym] = f
-        time.sleep(0.15)
+
+    for clean_sym in sorted(candidates):
+        ticker_ns, sdf = raw_dfs[clean_sym]
+        f, sdf = fetch_fundamentals_and_refresh(ticker_ns, sdf)
+        if not f:
+            time.sleep(0.1)
+            continue
+
+        last_close = float(sdf["Close"].iloc[-1])
+        if last_close < MIN_PRICE:
+            continue
+
+        high_52w = float(sdf["High"].tail(252).max())
+        down_pct = round(((high_52w - last_close) / high_52w) * 100, 2)
+        hit_52w = last_close > (0.80 * high_52w)
+
+        w_df = resample_ohlc(sdf, "W-FRI")
+        w_rsi = calc_rsi(w_df["Close"], 14)
+        hit_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 60 and w_rsi.iloc[-2] <= 60
+
+        m_df = resample_ohlc(sdf, "ME")
+        m_rsi = calc_rsi(m_df["Close"], 14)
+        hit_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 60 and m_rsi.iloc[-2] <= 60
+
+        if hit_monthly or hit_weekly or hit_52w:
+            if hit_monthly:
+                passed["monthly_rsi"].append(clean_sym)
+            if hit_weekly:
+                passed["weekly_rsi"].append(clean_sym)
+            if hit_52w:
+                passed["high_52w"].append(clean_sym)
+
+            fund_map[clean_sym] = f
+            tech_cache[clean_sym] = {
+                "symbol": clean_sym,
+                "cmp": round(last_close, 2),
+                "down_pct": down_pct,
+                "rsi_w": round(float(w_rsi.iloc[-1]), 1) if pd.notna(w_rsi.iloc[-1]) else None,
+                "rsi_m": round(float(m_rsi.iloc[-1]), 1) if pd.notna(m_rsi.iloc[-1]) else None,
+                "candles_d": format_candles(sdf, 500),
+                "candles_w": format_candles(w_df, 260),
+                "candles_m": format_candles(m_df, 120),
+            }
+        time.sleep(0.12)
 
     charts = {}
     screens_out = {}
