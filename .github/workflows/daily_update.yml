@@ -2,8 +2,10 @@ name: Daily NSE Screener Update
 
 on:
   schedule:
-    # Runs at 4:30 PM IST (11:00 UTC), Monday to Friday
-    - cron: '0 11 * * 1-5'
+    # Primary run: 6:17 PM IST (12:47 UTC), Monday to Friday (after NSE EOD settles)
+    - cron: '47 12 * * 1-5'
+    # Backup run: 8:47 PM IST (15:17 UTC), Monday to Friday (catches any late Yahoo EOD updates)
+    - cron: '17 15 * * 1-5'
   workflow_dispatch: # Lets you click "Run workflow" manually anytime
 
 permissions:
