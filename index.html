@@ -57,10 +57,15 @@
 
     .chart-box { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; min-height: 380px; background: #0f172a; }
     .chart-box-label { padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 6px; }
-    .chart-canvas { flex: 1; width: 100%; min-height: 225px; }
-    .rsi-wrap { height: 102px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
+    .chart-canvas { flex: 1; width: 100%; min-height: 215px; }
+    .rsi-wrap { height: 98px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
     .rsi-badge { position: absolute; top: 3px; left: 8px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
     .rsi-canvas { width: 100%; height: 100%; }
+    .macd-wrap { height: 118px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
+    .macd-badge { position: absolute; top: 3px; left: 8px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
+    .macd-canvas { width: 100%; height: 100%; }
+    .tv-embed-box { width: 100%; height: 540px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #0f172a; display: none; }
+    .tv-embed-box.show { display: block; }
     .muted { color: var(--muted); font-size: 12px; }
     .warn-badge { color: #fbbf24; font-weight: 600; }
 
@@ -118,6 +123,7 @@
       .chart-box { min-height: 340px; }
       .chart-canvas { min-height: 215px; }
       .rsi-wrap { height: 92px; }
+      .macd-wrap { height: 105px; }
       #fullChartsBtn { display: none; }
     }
   </style>
@@ -158,7 +164,6 @@
     </div>
   </div>
 
-  <!-- Watchlist Backup & Cross-Device Sync Modal -->
   <div class="popover-modal" id="syncModal" style="top:92px;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
       <strong style="font-size:13px;">Watchlist Persistence &amp; Sync</strong>
@@ -241,6 +246,7 @@
           <button class="view-btn" data-view="2">2 (1D+1W)</button>
           <button class="view-btn" data-view="3">3 (1D+1W+1M)</button>
           <button id="fullChartsBtn" title="Expand charts full width">⇔ Full</button>
+          <button id="tvWidgetBtn" title="Toggle TradingView Widget with drawing tools & indicators">📺 TV Widget</button>
 
           <span id="singleTfGroup" style="display:inline-flex; gap:4px;">
             <button class="tf-btn active" data-tf="d">1D</button>
@@ -260,7 +266,10 @@
 
       <div class="ind-bar">
         <div id="indPills" style="display:inline-flex; gap:6px;"></div>
-        <button id="openIndModalBtn" style="margin-left:auto; padding:3px 9px; font-size:11.5px;">⚙ MAs</button>
+        <span style="margin-left:auto; display:inline-flex; gap:6px;">
+          <button id="openBfBtn" style="padding:3px 9px; font-size:11.5px;">⚙ BF (x%, y×)</button>
+          <button id="openIndModalBtn" style="padding:3px 9px; font-size:11.5px;">⚙ MAs</button>
+        </span>
       </div>
 
       <div class="popover-modal" id="indModal" style="top:84px;">
@@ -275,7 +284,24 @@
         </div>
       </div>
 
+      <div class="popover-modal" id="bfModal" style="top:84px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <strong style="font-size:13px;">Buying Force Settings</strong>
+          <button id="closeBfBtn" style="padding:2px 7px;">✕</button>
+        </div>
+        <div class="w-row">
+          <span>Min Price Gain vs Prev Close (x%)</span>
+          <input type="number" id="bfPctInput" step="0.5" min="0" value="3" />
+        </div>
+        <div class="w-row">
+          <span>Min Volume Multiple vs 20-day Avg (y×)</span>
+          <input type="number" id="bfVolInput" step="0.2" min="0.5" value="2" />
+        </div>
+        <button id="applyBfBtn" style="width:100%; justify-content:center; margin-top:6px;">Apply &amp; Refresh Chart</button>
+      </div>
+
       <div class="charts-grid" id="chartsGrid"></div>
+      <div class="tv-embed-box" id="tvEmbedBox"></div>
     </div>
   </div>
 
@@ -288,6 +314,7 @@
     let viewMode = 1;
     let zoomMode = "short";
     let fullCharts = false;
+    let tvWidgetMode = false;
     let sortCol = "rank";
     let sortAsc = true;
     let watchlistOnly = false;
@@ -297,7 +324,6 @@
     let chartInstances = [];
     let inlineQOpen = window.innerWidth <= 960;
 
-    // Detect restrictive mobile in-app WebViews (Google/Gemini/WhatsApp/Instagram/FB)
     const ua = navigator.userAgent || "";
     if (/; wv\)|FBAN|FBAV|Instagram|GSA\/|Line\/|Twitter/i.test(ua)) {
       document.getElementById("webviewBanner").classList.add("show");
@@ -410,7 +436,6 @@
 
     let watchlists = loadInitialWatchlists();
 
-    // Optional GitHub repo sync (watchlists.json)
     async function pushWatchlistsToGitHub(wl) {
       const token = (localStorage.getItem(GH_TOKEN_KEY) || "").trim();
       if (!token) return;
@@ -480,7 +505,6 @@
       }
     }
 
-    // Hydrate from IndexedDB and/or GitHub watchlists.json on page load
     (async () => {
       const idbWL = await readIDBWL();
       const ghWL = await pullWatchlistsFromGitHub();
@@ -496,8 +520,7 @@
 
     document.getElementById("openSyncBtn").onclick = () => {
       updateSyncModalUI();
-      const tok = localStorage.getItem(GH_TOKEN_KEY) || "";
-      document.getElementById("ghTokenInput").value = tok;
+      document.getElementById("ghTokenInput").value = localStorage.getItem(GH_TOKEN_KEY) || "";
       document.getElementById("syncModal").classList.toggle("open");
     };
     document.getElementById("closeSyncBtn").onclick = () => document.getElementById("syncModal").classList.remove("open");
@@ -510,8 +533,7 @@
     };
     document.getElementById("importWlBtn").onclick = () => {
       try {
-        const parsed = normalizeWatchlists(JSON.parse(document.getElementById("wlTransferBox").value));
-        watchlists = parsed;
+        watchlists = normalizeWatchlists(JSON.parse(document.getElementById("wlTransferBox").value));
         saveWatchlists(true);
         if (DATA) renderTable(false);
         alert(`Restored ${totalWlCount(watchlists)} watchlist symbols!`);
@@ -520,8 +542,7 @@
       }
     };
     document.getElementById("saveGhTokenBtn").onclick = () => {
-      const val = document.getElementById("ghTokenInput").value.trim();
-      try { localStorage.setItem(GH_TOKEN_KEY, val); } catch (e) {}
+      try { localStorage.setItem(GH_TOKEN_KEY, document.getElementById("ghTokenInput").value.trim()); } catch (e) {}
       pushWatchlistsToGitHub(watchlists);
     };
 
@@ -536,6 +557,7 @@
       }
     };
 
+    // ── Fundamental Ranking Weights ─────────────────────────────────────────
     const WEIGHT_KEY = "nse_gems_weights_v1";
     const DEFAULT_WEIGHTS = { pb: 20, roce: 20, ps: 20, down_pct: 15, sales_growth: 10, pe: 10, de: 5 };
     const WEIGHT_LABELS = [
@@ -614,6 +636,7 @@
       renderTable(true);
     };
 
+    // ── Indicators & Buying Force Settings ──────────────────────────────────
     const IND_KEY = "nse_gems_indicators_v2";
     const DEFAULT_INDICATORS = [
       { id: "ma200", type: "SMA", period: 200, color: "#fef08a", label: "200 SMA", enabled: true },
@@ -622,15 +645,32 @@
       { id: "ma20",  type: "EMA", period: 20,  color: "#f472b6", label: "20 EMA",  enabled: true },
       { id: "ma10",  type: "EMA", period: 10,  color: "#ca8a04", label: "10 EMA",  enabled: true },
     ];
-    const EXTRA_KEY = "nse_gems_extra_ind_v1";
-    let extraInd = JSON.parse(localStorage.getItem(EXTRA_KEY) || '{"volume":true,"rsi":true}');
+    const EXTRA_KEY = "nse_gems_extra_ind_v2";
+    const BF_KEY = "nse_gems_bf_v1";
+    let extraInd = JSON.parse(localStorage.getItem(EXTRA_KEY) || '{"volume":true,"rsi":true,"bf":true,"cm":true}');
+    let bfParams = JSON.parse(localStorage.getItem(BF_KEY) || '{"pct":3,"volMult":2}');
     let indicators = JSON.parse(localStorage.getItem(IND_KEY) || "null") || JSON.parse(JSON.stringify(DEFAULT_INDICATORS));
+
     function saveIndicators() {
       try {
         localStorage.setItem(IND_KEY, JSON.stringify(indicators));
         localStorage.setItem(EXTRA_KEY, JSON.stringify(extraInd));
       } catch (e) {}
     }
+
+    document.getElementById("openBfBtn").onclick = () => {
+      document.getElementById("bfPctInput").value = bfParams.pct;
+      document.getElementById("bfVolInput").value = bfParams.volMult;
+      document.getElementById("bfModal").classList.toggle("open");
+    };
+    document.getElementById("closeBfBtn").onclick = () => document.getElementById("bfModal").classList.remove("open");
+    document.getElementById("applyBfBtn").onclick = () => {
+      bfParams.pct = Math.max(0, parseFloat(document.getElementById("bfPctInput").value) || 0);
+      bfParams.volMult = Math.max(0.1, parseFloat(document.getElementById("bfVolInput").value) || 1);
+      try { localStorage.setItem(BF_KEY, JSON.stringify(bfParams)); } catch (e) {}
+      document.getElementById("bfModal").classList.remove("open");
+      if (selectedIndex >= 0) loadChart(selectedIndex, false);
+    };
 
     function computeSMA(bars, period) {
       const out = [];
@@ -687,11 +727,109 @@
       return out;
     }
 
-    function applyDefaultZoom(chart, rsiChart, tf, totalBars) {
+    function computeBuyingForceMarkers(bars, xPct, yMult) {
+      const markers = [];
+      for (let i = 20; i < bars.length; i++) {
+        const prevClose = bars[i - 1].close;
+        if (!prevClose || prevClose <= 0) continue;
+        const pctChange = ((bars[i].close - prevClose) / prevClose) * 100;
+
+        let volSum = 0;
+        for (let j = i - 20; j < i; j++) volSum += (Number(bars[j].volume) || 0);
+        const avgVol20 = volSum / 20;
+        const currVol = Number(bars[i].volume) || 0;
+
+        if (pctChange >= xPct && avgVol20 > 0 && currVol > yMult * avgVol20) {
+          markers.push({
+            time: bars[i].time,
+            position: "belowBar",
+            color: "#a855f7",
+            shape: "circle",
+            text: "",
+            size: 1,
+          });
+        }
+      }
+      return markers;
+    }
+
+    function computeEmaOnValues(points, period) {
+      if (points.length < period) return [];
+      const k = 2 / (period + 1);
+      let sum = 0;
+      for (let i = 0; i < period; i++) sum += points[i].value;
+      let ema = sum / period;
+      const out = [{ time: points[period - 1].time, value: ema }];
+      for (let i = period; i < points.length; i++) {
+        ema = points[i].value * k + ema * (1 - k);
+        out.push({ time: points[i].time, value: ema });
+      }
+      return out;
+    }
+
+    function computeComparativeMomentum(bars, benchMap) {
+      if (!benchMap) return [];
+      const ratioPts = [];
+      let lastIdxVal = null;
+      for (let i = 0; i < bars.length; i++) {
+        const t = bars[i].time;
+        if (benchMap[t] !== undefined && benchMap[t] > 0) lastIdxVal = benchMap[t];
+        if (lastIdxVal && lastIdxVal > 0) {
+          ratioPts.push({ time: t, value: bars[i].close / lastIdxVal });
+        }
+      }
+      const ema20 = computeEmaOnValues(ratioPts, 20);
+      const ema5of20 = computeEmaOnValues(ema20, 5);
+      const e20Map = {};
+      ema20.forEach(p => { e20Map[p.time] = p.value; });
+
+      return ema5of20.map(p => {
+        const diff = e20Map[p.time] - p.value;
+        return {
+          time: p.time,
+          value: diff,
+          color: diff >= 0 ? "#38bdf8" : "#92400e",
+        };
+      });
+    }
+
+    function computeMACD(bars) {
+      const closePts = bars.map(b => ({ time: b.time, value: b.close }));
+      const ema12 = computeEmaOnValues(closePts, 12);
+      const ema26 = computeEmaOnValues(closePts, 26);
+      const e12Map = {};
+      ema12.forEach(p => { e12Map[p.time] = p.value; });
+
+      const macdLine = [];
+      ema26.forEach(p => {
+        if (e12Map[p.time] !== undefined) {
+          macdLine.push({ time: p.time, value: +(e12Map[p.time] - p.value).toFixed(4) });
+        }
+      });
+      const sigLine = computeEmaOnValues(macdLine, 9);
+      const sigMap = {};
+      sigLine.forEach(p => { sigMap[p.time] = p.value; });
+
+      const hist = macdLine
+        .filter(p => sigMap[p.time] !== undefined)
+        .map(p => {
+          const h = p.value - sigMap[p.time];
+          return {
+            time: p.time,
+            value: +h.toFixed(4),
+            color: h >= 0 ? "rgba(34,197,94,0.45)" : "rgba(239,68,68,0.45)",
+          };
+        });
+
+      return { macdLine, sigLine, hist };
+    }
+
+    function applyDefaultZoom(chart, rsiChart, macdChart, tf, totalBars) {
       if (!totalBars) return;
       if (zoomMode === "all") {
         chart.timeScale().fitContent();
         if (rsiChart) rsiChart.timeScale().fitContent();
+        if (macdChart) macdChart.timeScale().fitContent();
         return;
       }
       const counts = {
@@ -703,6 +841,7 @@
       const range = { from, to: totalBars + 2 };
       chart.timeScale().setVisibleLogicalRange(range);
       if (rsiChart) rsiChart.timeScale().setVisibleLogicalRange(range);
+      if (macdChart) macdChart.timeScale().setVisibleLogicalRange(range);
     }
 
     function renderIndicatorControls() {
@@ -717,8 +856,14 @@
         <span class="ind-pill ${extraInd.volume ? 'on' : ''}" onclick="toggleExtra('volume')">
           <span class="dot" style="background:#3b82f6;"></span>Vol
         </span>
+        <span class="ind-pill ${extraInd.bf ? 'on' : ''}" onclick="toggleExtra('bf')">
+          <span class="dot" style="background:#a855f7;"></span>Buying Force
+        </span>
         <span class="ind-pill ${extraInd.rsi ? 'on' : ''}" onclick="toggleExtra('rsi')">
           <span class="dot" style="background:#a855f7;"></span>RSI [40–60]
+        </span>
+        <span class="ind-pill ${extraInd.cm ? 'on' : ''}" onclick="toggleExtra('cm')">
+          <span class="dot" style="background:#38bdf8;"></span>MACD + Comp Mom
         </span>
       `;
       pills.innerHTML = maPills + extraPills;
@@ -774,7 +919,7 @@
     };
     document.getElementById("resetIndBtn").onclick = () => {
       indicators = JSON.parse(JSON.stringify(DEFAULT_INDICATORS));
-      extraInd = { volume: true, rsi: true };
+      extraInd = { volume: true, rsi: true, bf: true, cm: true };
       saveIndicators();
       renderIndicatorControls();
       rebuildChartGrid();
@@ -785,6 +930,7 @@
       chartInstances.forEach(c => {
         try { c.ro.disconnect(); c.chart.remove(); } catch(e) {}
         try { if (c.rsiRo) c.rsiRo.disconnect(); if (c.rsiChart) c.rsiChart.remove(); } catch(e) {}
+        try { if (c.macdRo) c.macdRo.disconnect(); if (c.macdChart) c.macdChart.remove(); } catch(e) {}
       });
       chartInstances = [];
 
@@ -813,6 +959,12 @@
               <div class="rsi-canvas" id="rsiCanvas_${i}"></div>
             </div>
           ` : ""}
+          ${extraInd.cm ? `
+            <div class="macd-wrap">
+              <div class="macd-badge" id="cmVal_${i}">MACD (12,26,9) + Comp Momentum (Blue = +, Brown = −)</div>
+              <div class="macd-canvas" id="macdCanvas_${i}"></div>
+            </div>
+          ` : ""}
         </div>
       `).join("");
 
@@ -821,7 +973,7 @@
         const chart = LightweightCharts.createChart(el, {
           layout: { background: { color: "#0f172a" }, textColor: "#cbd5e1" },
           grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
-          timeScale: { borderColor: "#334155", barSpacing: 9, visible: !extraInd.rsi },
+          timeScale: { borderColor: "#334155", barSpacing: 9, visible: !extraInd.rsi && !extraInd.cm },
           rightPriceScale: {
             borderColor: "#334155",
             scaleMargins: extraInd.volume ? { top: 0.05, bottom: 0.24 } : { top: 0.05, bottom: 0.05 },
@@ -857,7 +1009,7 @@
           rsiChart = LightweightCharts.createChart(rsiEl, {
             layout: { background: { color: "#0b1220" }, textColor: "#94a3b8" },
             grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "transparent" } },
-            timeScale: { borderColor: "#334155", barSpacing: 9, visible: true },
+            timeScale: { borderColor: "#334155", barSpacing: 9, visible: !extraInd.cm },
             rightPriceScale: { borderColor: "#334155", scaleMargins: { top: 0.08, bottom: 0.08 } },
           });
 
@@ -880,20 +1032,6 @@
             lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: true, title: "40",
           });
 
-          let syncing = false;
-          chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-            if (syncing || !range) return;
-            syncing = true;
-            rsiChart.timeScale().setVisibleLogicalRange(range);
-            syncing = false;
-          });
-          rsiChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-            if (syncing || !range) return;
-            syncing = true;
-            chart.timeScale().setVisibleLogicalRange(range);
-            syncing = false;
-          });
-
           rsiRo = new ResizeObserver(() => {
             if (rsiEl.clientWidth > 0 && rsiEl.clientHeight > 0) {
               rsiChart.applyOptions({ width: rsiEl.clientWidth, height: rsiEl.clientHeight });
@@ -902,7 +1040,52 @@
           rsiRo.observe(rsiEl);
         }
 
-        chartInstances.push({ tf: p.tf, chart, candleSeries, volumeSeries, maSeries: [], ro, rsiChart, rsiSeries, rsiRo });
+        let macdChart = null, macdSeries = null, sigSeries = null, histSeries = null, cmSeries = null, macdRo = null;
+        if (extraInd.cm) {
+          const macdEl = document.getElementById(`macdCanvas_${i}`);
+          macdChart = LightweightCharts.createChart(macdEl, {
+            layout: { background: { color: "#0b1220" }, textColor: "#94a3b8" },
+            grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "transparent" } },
+            timeScale: { borderColor: "#334155", barSpacing: 9, visible: true },
+            rightPriceScale: { borderColor: "#334155", scaleMargins: { top: 0.12, bottom: 0.12 } },
+            leftPriceScale: { visible: true, borderColor: "#334155", scaleMargins: { top: 0.12, bottom: 0.12 } },
+          });
+
+          histSeries = macdChart.addHistogramSeries({ priceScaleId: "right", priceLineVisible: false, lastValueVisible: false });
+          macdSeries = macdChart.addLineSeries({ color: "#94a3b8", lineWidth: 1.2, priceScaleId: "right", priceLineVisible: false, lastValueVisible: false });
+          sigSeries  = macdChart.addLineSeries({ color: "#f97316", lineWidth: 1.2, priceScaleId: "right", priceLineVisible: false, lastValueVisible: false });
+
+          cmSeries = macdChart.addLineSeries({
+            priceScaleId: "left",
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: true,
+          });
+          cmSeries.createPriceLine({ price: 0, color: "#475569", lineWidth: 1, lineStyle: LightweightCharts.LineStyle.Dashed, axisLabelVisible: false });
+
+          macdRo = new ResizeObserver(() => {
+            if (macdEl.clientWidth > 0 && macdEl.clientHeight > 0) {
+              macdChart.applyOptions({ width: macdEl.clientWidth, height: macdEl.clientHeight });
+            }
+          });
+          macdRo.observe(macdEl);
+        }
+
+        // Sync zoom & scroll across main price, RSI, and MACD+CompMom panes
+        let syncing = false;
+        const syncAll = (srcChart, range) => {
+          if (syncing || !range) return;
+          syncing = true;
+          [chart, rsiChart, macdChart].forEach(c => {
+            if (c && c !== srcChart) c.timeScale().setVisibleLogicalRange(range);
+          });
+          syncing = false;
+        };
+        chart.timeScale().subscribeVisibleLogicalRangeChange((r) => syncAll(chart, r));
+        if (rsiChart) rsiChart.timeScale().subscribeVisibleLogicalRangeChange((r) => syncAll(rsiChart, r));
+        if (macdChart) macdChart.timeScale().subscribeVisibleLogicalRangeChange((r) => syncAll(macdChart, r));
+
+        chartInstances.push({ tf: p.tf, chart, candleSeries, volumeSeries, maSeries: [], ro, rsiChart, rsiSeries, rsiRo, macdChart, macdSeries, sigSeries, histSeries, cmSeries, macdRo });
       });
     }
 
@@ -936,6 +1119,43 @@
       </table>`;
     }
 
+    function renderTvWidget(symbol) {
+      const box = document.getElementById("tvEmbedBox");
+      box.innerHTML = "";
+      const container = document.createElement("div");
+      container.className = "tradingview-widget-container";
+      container.style.height = "100%";
+      container.style.width = "100%";
+      const script = document.createElement("script");
+      script.src = "https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js";
+      script.async = true;
+      script.innerHTML = JSON.stringify({
+        autosize: true,
+        symbol: `NSE:${symbol}`,
+        interval: activeTf === "m" ? "M" : activeTf === "w" ? "W" : "D",
+        timezone: "Asia/Kolkata",
+        theme: "dark",
+        style: "1",
+        locale: "en",
+        hide_side_toolbar: false,
+        allow_symbol_change: true,
+        support_host: "https://www.tradingview.com",
+      });
+      container.appendChild(script);
+      box.appendChild(container);
+    }
+
+    document.getElementById("tvWidgetBtn").onclick = (e) => {
+      tvWidgetMode = !tvWidgetMode;
+      e.target.classList.toggle("active", tvWidgetMode);
+      e.target.textContent = tvWidgetMode ? "📊 My Chart" : "📺 TV Widget";
+      document.getElementById("chartsGrid").style.display = tvWidgetMode ? "none" : "grid";
+      document.getElementById("tvEmbedBox").classList.toggle("show", tvWidgetMode);
+      if (tvWidgetMode && selectedIndex >= 0 && currentRows[selectedIndex]) {
+        renderTvWidget(currentRows[selectedIndex].symbol);
+      }
+    };
+
     function loadChart(index, switchToMobileChart = false) {
       if (!currentRows.length) return;
       selectedIndex = Math.max(0, Math.min(index, currentRows.length - 1));
@@ -954,12 +1174,20 @@
         setMobilePane("chart");
       }
 
+      if (tvWidgetMode) renderTvWidget(row.symbol);
+
       chartInstances.forEach((inst, i) => {
         inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch(e) {} });
         inst.maSeries = [];
 
         const bars = (DATA.charts[row.symbol] && DATA.charts[row.symbol][inst.tf]) || [];
         inst.candleSeries.setData(bars);
+
+        if (extraInd.bf && bars.length >= 21) {
+          inst.candleSeries.setMarkers(computeBuyingForceMarkers(bars, bfParams.pct, bfParams.volMult));
+        } else {
+          inst.candleSeries.setMarkers([]);
+        }
 
         const hasVol = bars.some(b => (b.volume || 0) > 0);
         if (extraInd.volume && hasVol) {
@@ -979,6 +1207,25 @@
           const badge = document.getElementById(`rsiVal_${i}`);
           if (badge && lastPt && lastPt.value !== undefined) {
             badge.textContent = `RSI (14): ${lastPt.value}  •  40 / 60`;
+          }
+        }
+
+        if (inst.macdChart && bars.length >= 30) {
+          const { macdLine, sigLine, hist } = computeMACD(bars);
+          inst.histSeries.setData(hist);
+          inst.macdSeries.setData(macdLine);
+          inst.sigSeries.setData(sigLine);
+
+          const benchMap = (DATA.benchmark && DATA.benchmark[inst.tf]) || null;
+          const cmData = computeComparativeMomentum(bars, benchMap);
+          inst.cmSeries.setData(cmData);
+
+          const lastCm = cmData[cmData.length - 1];
+          const cmBadge = document.getElementById(`cmVal_${i}`);
+          if (cmBadge) {
+            cmBadge.innerHTML = lastCm
+              ? `MACD (12,26,9) + Comp Mom: <strong style="color:${lastCm.color}">${lastCm.value >= 0 ? '+' : ''}${lastCm.value.toFixed(6)}</strong>`
+              : `MACD (12,26,9) • Run Action once to load Smallcap index`;
           }
         }
 
@@ -1003,7 +1250,7 @@
           inst.maSeries.push(line);
         });
 
-        applyDefaultZoom(inst.chart, inst.rsiChart, inst.tf, bars.length);
+        applyDefaultZoom(inst.chart, inst.rsiChart, inst.macdChart, inst.tf, bars.length);
       });
 
       document.querySelectorAll("#tbody tr").forEach((tr, i) => tr.classList.toggle("selected", i === selectedIndex));
@@ -1022,7 +1269,7 @@
       if (idx >= 0) list.splice(idx, 1);
       else list.push(sym);
       saveWatchlists(true);
-      renderTable(false); // Keep current selected chart without jumping back to row 0
+      renderTable(false);
     }
 
     const qTooltip = document.getElementById("qTooltip");
