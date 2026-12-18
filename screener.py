@@ -63,6 +63,34 @@ def get_all_nse_symbols():
     raise RuntimeError("Could not download NSE equity symbol list.")
 
 
+def resample_ohlc(df, rule):
+    """Resample daily OHLCV into Weekly ('W-FRI') or Monthly ('ME') bars."""
+    agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
+    return df.resample(rule).agg(agg).dropna()
+
+
+def fetch_smallcap_benchmark():
+    """Fetch 5y daily/weekly/monthly OHLC close map for Nifty Smallcap 100 index."""
+    for ticker in ["^CNXSC", "NIFTYSMLCAP100.NS", "^CRSLDX"]:
+        try:
+            df = yf.download(ticker, period="5y", interval="1d", auto_adjust=True, progress=False)
+            if df is None or df.empty or len(df) < 100:
+                continue
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            df = df.dropna(subset=["Close"])
+            d_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in df.iterrows()}
+            w_df = resample_ohlc(df, "W-FRI")
+            w_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in w_df.iterrows()}
+            m_df = resample_ohlc(df, "ME")
+            m_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in m_df.iterrows()}
+            print(f"Loaded Smallcap benchmark ({ticker}): {len(d_map)} daily bars.")
+            return {"symbol": ticker, "d": d_map, "w": w_map, "m": m_map}
+        except Exception as e:
+            print(f"Benchmark fetch failed ({ticker}): {e}")
+    return {"symbol": "unavailable", "d": {}, "w": {}, "m": {}}
+
+
 def append_today_bar_if_missing(sdf, ticker_obj):
     """If today's IST trading candle isn't in yf.download history yet, append it from fast_info."""
     try:
@@ -82,7 +110,6 @@ def append_today_bar_if_missing(sdf, ticker_obj):
         vol = fi.get("lastVolume") or 0
         prev_close = float(sdf["Close"].iloc[-1])
 
-        # Only append if today's session actually traded (price/open moved from yesterday)
         if last_p and (abs(float(last_p) - prev_close) > 1e-4 or abs(float(open_p) - prev_close) > 1e-4):
             new_idx = pd.Timestamp(today_str)
             if sdf.index.tz is not None:
@@ -109,12 +136,6 @@ def calc_rsi(series, period=14):
     avg_loss = loss.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
     return 100 - (100 / (1 + rs))
-
-
-def resample_ohlc(df, rule):
-    """Resample daily OHLCV into Weekly ('W-FRI') or Monthly ('ME') bars."""
-    agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
-    return df.resample(rule).agg(agg).dropna()
 
 
 def format_candles(df, limit=500):
@@ -274,6 +295,7 @@ def score_and_rank(records):
 
 def main():
     symbols = get_all_nse_symbols()
+    benchmark = fetch_smallcap_benchmark()
 
     raw_dfs = {}
     candidates = set()
@@ -397,6 +419,7 @@ def main():
 
     payload = {
         "updated_at": datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST"),
+        "benchmark": benchmark,
         "screens": screens_out,
         "charts": charts,
     }
