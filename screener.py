@@ -84,7 +84,7 @@ def fetch_smallcap_benchmark():
             w_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in w_df.iterrows()}
             m_df = resample_ohlc(df, "ME")
             m_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in m_df.iterrows()}
-            print(f"Loaded Smallcap benchmark ({ticker}): {len(d_map)} daily bars.")
+            print(f"Loaded Smallcap benchmark ({ticker}): {len(d_map)} daily bars, {len(w_map)} weekly bars.")
             return {"symbol": ticker, "d": d_map, "w": w_map, "m": m_map}
         except Exception as e:
             print(f"Benchmark fetch failed ({ticker}): {e}")
@@ -158,28 +158,27 @@ def calc_rsi(series, period=14):
     return 100 - (100 / (1 + rs))
 
 
-def check_comp_mom_macd_cross(sdf, bench_d_map):
+def check_comp_mom_macd_cross(w_df, bench_w_map, lookback_weeks=5):
     """
-    True when on the latest daily bar:
-      1) MACD(12,26,9) line is above Signal line
-      2) Comparative Momentum diff line (EMA20(ratio) - EMA5(EMA20(ratio)))
-         crosses above the MACD line (using min-max normalization over the last 60 bars
-         so the crossover matches the dual-scale chart).
+    WEEKLY chart scan:
+      1) On the latest weekly bar, MACD(12,26,9) line is above Signal line.
+      2) Within the past 30 days (last 5 weekly bars), the normalized Comparative Momentum
+         diff line (EMA20(ratio) - EMA5(EMA20(ratio))) crossed above the normalized MACD line.
     """
-    if not bench_d_map or len(sdf) < 60:
+    if not bench_w_map or len(w_df) < 40:
         return False, None
 
-    closes = sdf["Close"].astype(float)
-    dates = [pd.Timestamp(idx).strftime("%Y-%m-%d") for idx in sdf.index]
+    closes = w_df["Close"].astype(float)
+    dates = [pd.Timestamp(idx).strftime("%Y-%m-%d") for idx in w_df.index]
 
     ratios = []
     last_b = None
     for c, d in zip(closes.values, dates):
-        if d in bench_d_map and bench_d_map[d] > 0:
-            last_b = bench_d_map[d]
+        if d in bench_w_map and bench_w_map[d] > 0:
+            last_b = bench_w_map[d]
         ratios.append(c / last_b if (last_b and last_b > 0) else np.nan)
-    ratio_s = pd.Series(ratios, index=sdf.index).dropna()
-    if len(ratio_s) < 35:
+    ratio_s = pd.Series(ratios, index=w_df.index).dropna()
+    if len(ratio_s) < 30:
         return False, None
 
     ema20_r = ratio_s.ewm(span=20, adjust=False).mean()
@@ -192,7 +191,7 @@ def check_comp_mom_macd_cross(sdf, bench_d_map):
     sig_s = macd_s.ewm(span=9, adjust=False).mean()
 
     aligned = pd.DataFrame({"diff": diff_s, "macd": macd_s, "sig": sig_s}).dropna().tail(60)
-    if len(aligned) < 5:
+    if len(aligned) < lookback_weeks + 2:
         return False, None
 
     latest_diff = float(aligned["diff"].iloc[-1])
@@ -207,7 +206,12 @@ def check_comp_mom_macd_cross(sdf, bench_d_map):
     d_norm = (aligned["diff"] - d_min) / (d_max - d_min)
     m_norm = (aligned["macd"] - m_min) / (m_max - m_min)
 
-    crossed_up = (d_norm.iloc[-2] <= m_norm.iloc[-2]) and (d_norm.iloc[-1] > m_norm.iloc[-1])
+    crossed_up = False
+    for k in range(-lookback_weeks, 0):
+        if (d_norm.iloc[k - 1] <= m_norm.iloc[k - 1]) and (d_norm.iloc[k] > m_norm.iloc[k]):
+            crossed_up = True
+            break
+
     return bool(crossed_up), round(latest_diff, 6)
 
 
@@ -412,7 +416,7 @@ def main():
                 m_rsi = calc_rsi(m_df["Close"], 14)
                 near_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 56
 
-                near_cm_macd, _ = check_comp_mom_macd_cross(sdf, benchmark["d"])
+                near_cm_macd, _ = check_comp_mom_macd_cross(w_df, benchmark["w"], lookback_weeks=5)
 
                 if near_monthly or near_weekly or near_52w or near_cm_macd:
                     clean_sym = sym.replace(".NS", "")
@@ -451,7 +455,7 @@ def main():
         m_rsi = calc_rsi(m_df["Close"], 14)
         hit_monthly = in_smallcap_band and (len(m_rsi) >= 2 and m_rsi.iloc[-1] > 60 and m_rsi.iloc[-2] <= 60)
 
-        hit_cm_macd, cm_diff = check_comp_mom_macd_cross(sdf, benchmark["d"])
+        hit_cm_macd, cm_diff = check_comp_mom_macd_cross(w_df, benchmark["w"], lookback_weeks=5)
 
         if hit_monthly or hit_weekly or hit_52w or hit_cm_macd:
             if hit_monthly:
