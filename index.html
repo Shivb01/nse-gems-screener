@@ -143,6 +143,7 @@
     <button class="tab-btn active" data-tab="monthly_rsi">1. Monthly RSI &gt; 60</button>
     <button class="tab-btn" data-tab="weekly_rsi">2. Weekly RSI &gt; 60</button>
     <button class="tab-btn" data-tab="high_52w">3. &gt;80% of 52W High</button>
+    <button class="tab-btn" data-tab="cm_macd">4. Comp Mom × MACD</button>
     <span class="tab-actions" style="margin-left:auto; display:flex; gap:6px;">
       <select id="indFilterSelect" title="Filter by Industry">
         <option value="">All Industries</option>
@@ -343,11 +344,12 @@
         monthly_rsi: clean(obj.monthly_rsi),
         weekly_rsi: clean(obj.weekly_rsi),
         high_52w: clean(obj.high_52w),
+        cm_macd: clean(obj.cm_macd),
       };
     }
 
     function totalWlCount(wl) {
-      return (wl.monthly_rsi?.length || 0) + (wl.weekly_rsi?.length || 0) + (wl.high_52w?.length || 0);
+      return (wl.monthly_rsi?.length || 0) + (wl.weekly_rsi?.length || 0) + (wl.high_52w?.length || 0) + (wl.cm_macd?.length || 0);
     }
 
     function mergeWatchlists(a, b) {
@@ -356,6 +358,7 @@
         monthly_rsi: [...new Set([...na.monthly_rsi, ...nb.monthly_rsi])],
         weekly_rsi: [...new Set([...na.weekly_rsi, ...nb.weekly_rsi])],
         high_52w: [...new Set([...na.high_52w, ...nb.high_52w])],
+        cm_macd: [...new Set([...na.cm_macd, ...nb.cm_macd])],
       };
     }
 
@@ -787,7 +790,6 @@
         const diff = e20Map[p.time] - p.value;
         cmMap[p.time] = { time: p.time, value: diff, color: diff >= 0 ? "#38bdf8" : "#92400e" };
       });
-      // Pad missing leading dates with empty whitespace so index 0..N-1 aligns with price bars
       return bars.map(b => cmMap[b.time] || { time: b.time });
     }
 
@@ -824,7 +826,6 @@
         }
       });
 
-      // Pad all 3 series to exact same length & timestamps as bars
       return {
         macdLine: bars.map(b => macdMap[b.time] || { time: b.time }),
         sigLine:  bars.map(b => sigMap[b.time]  || { time: b.time }),
