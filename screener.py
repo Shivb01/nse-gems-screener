@@ -92,7 +92,7 @@ def fetch_smallcap_benchmark():
 
 
 def append_today_bar_if_missing(sdf, ticker_obj):
-    """If today's IST trading candle isn't in yf.download history yet, append it from fast_info."""
+    """If today's IST trading candle isn't in 5y history yet, fetch latest 5d/1d bar or fast_info."""
     try:
         now_ist = datetime.now(IST)
         if now_ist.weekday() >= 5:
@@ -102,6 +102,26 @@ def append_today_bar_if_missing(sdf, ticker_obj):
         if last_bar_str >= today_str:
             return sdf
 
+        # Method 1: Fast 5-day history (Yahoo updates this faster than 5y)
+        recent = ticker_obj.history(period="5d", interval="1d", auto_adjust=True)
+        if recent is not None and not recent.empty:
+            r_last_idx = pd.Timestamp(recent.index[-1])
+            r_date_str = r_last_idx.strftime("%Y-%m-%d")
+            if r_date_str > last_bar_str:
+                row = recent.iloc[-1]
+                new_idx = pd.Timestamp(r_date_str)
+                if sdf.index.tz is not None:
+                    new_idx = new_idx.tz_localize(sdf.index.tz)
+                sdf.loc[new_idx] = {
+                    "Open": float(row["Open"]),
+                    "High": float(row["High"]),
+                    "Low": float(row["Low"]),
+                    "Close": float(row["Close"]),
+                    "Volume": float(row["Volume"]),
+                }
+                return sdf.sort_index()
+
+        # Method 2: Fallback to live fast_info quote
         fi = ticker_obj.fast_info
         last_p = fi.get("lastPrice") or fi.get("regularMarketPrice")
         open_p = fi.get("open") or last_p
