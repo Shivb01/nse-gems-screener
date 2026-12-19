@@ -59,10 +59,10 @@
     .chart-box-label { padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 6px; }
     .chart-canvas { flex: 1; width: 100%; min-height: 215px; }
     .rsi-wrap { height: 98px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
-    .rsi-badge { position: absolute; top: 3px; left: 8px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
+    .rsi-badge { position: absolute; top: 3px; left: 68px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
     .rsi-canvas { width: 100%; height: 100%; }
     .macd-wrap { height: 118px; border-top: 1px solid var(--border); position: relative; background: #0b1220; }
-    .macd-badge { position: absolute; top: 3px; left: 8px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
+    .macd-badge { position: absolute; top: 3px; left: 68px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
     .macd-canvas { width: 100%; height: 100%; }
     .tv-embed-box { width: 100%; height: 540px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: #0f172a; display: none; }
     .tv-embed-box.show { display: block; }
@@ -768,7 +768,7 @@
     }
 
     function computeComparativeMomentum(bars, benchMap) {
-      if (!benchMap) return [];
+      if (!benchMap || !bars.length) return bars.map(b => ({ time: b.time }));
       const ratioPts = [];
       let lastIdxVal = null;
       for (let i = 0; i < bars.length; i++) {
@@ -782,15 +782,13 @@
       const ema5of20 = computeEmaOnValues(ema20, 5);
       const e20Map = {};
       ema20.forEach(p => { e20Map[p.time] = p.value; });
-
-      return ema5of20.map(p => {
+      const cmMap = {};
+      ema5of20.forEach(p => {
         const diff = e20Map[p.time] - p.value;
-        return {
-          time: p.time,
-          value: diff,
-          color: diff >= 0 ? "#38bdf8" : "#92400e",
-        };
+        cmMap[p.time] = { time: p.time, value: diff, color: diff >= 0 ? "#38bdf8" : "#92400e" };
       });
+      // Pad missing leading dates with empty whitespace so index 0..N-1 aligns with price bars
+      return bars.map(b => cmMap[b.time] || { time: b.time });
     }
 
     function computeMACD(bars) {
@@ -800,28 +798,38 @@
       const e12Map = {};
       ema12.forEach(p => { e12Map[p.time] = p.value; });
 
-      const macdLine = [];
+      const macdRaw = [];
+      const macdMap = {};
       ema26.forEach(p => {
         if (e12Map[p.time] !== undefined) {
-          macdLine.push({ time: p.time, value: +(e12Map[p.time] - p.value).toFixed(4) });
+          const pt = { time: p.time, value: +(e12Map[p.time] - p.value).toFixed(4) };
+          macdRaw.push(pt);
+          macdMap[p.time] = pt;
         }
       });
-      const sigLine = computeEmaOnValues(macdLine, 9);
-      const sigMap = {};
-      sigLine.forEach(p => { sigMap[p.time] = p.value; });
 
-      const hist = macdLine
-        .filter(p => sigMap[p.time] !== undefined)
-        .map(p => {
-          const h = p.value - sigMap[p.time];
-          return {
+      const sigRaw = computeEmaOnValues(macdRaw, 9);
+      const sigMap = {};
+      sigRaw.forEach(p => { sigMap[p.time] = p; });
+
+      const histMap = {};
+      macdRaw.forEach(p => {
+        if (sigMap[p.time] !== undefined) {
+          const h = p.value - sigMap[p.time].value;
+          histMap[p.time] = {
             time: p.time,
             value: +h.toFixed(4),
             color: h >= 0 ? "rgba(34,197,94,0.45)" : "rgba(239,68,68,0.45)",
           };
-        });
+        }
+      });
 
-      return { macdLine, sigLine, hist };
+      // Pad all 3 series to exact same length & timestamps as bars
+      return {
+        macdLine: bars.map(b => macdMap[b.time] || { time: b.time }),
+        sigLine:  bars.map(b => sigMap[b.time]  || { time: b.time }),
+        hist:     bars.map(b => histMap[b.time] || { time: b.time }),
+      };
     }
 
     function applyDefaultZoom(chart, rsiChart, macdChart, tf, totalBars) {
@@ -976,7 +984,14 @@
           timeScale: { borderColor: "#334155", barSpacing: 9, visible: !extraInd.rsi && !extraInd.cm },
           rightPriceScale: {
             borderColor: "#334155",
+            minimumWidth: 62,
             scaleMargins: extraInd.volume ? { top: 0.05, bottom: 0.24 } : { top: 0.05, bottom: 0.05 },
+          },
+          leftPriceScale: {
+            visible: extraInd.cm,
+            borderColor: "transparent",
+            minimumWidth: 62,
+            textColor: "transparent",
           },
         });
 
@@ -1010,7 +1025,8 @@
             layout: { background: { color: "#0b1220" }, textColor: "#94a3b8" },
             grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "transparent" } },
             timeScale: { borderColor: "#334155", barSpacing: 9, visible: !extraInd.cm },
-            rightPriceScale: { borderColor: "#334155", scaleMargins: { top: 0.08, bottom: 0.08 } },
+            rightPriceScale: { borderColor: "#334155", minimumWidth: 62, scaleMargins: { top: 0.08, bottom: 0.08 } },
+            leftPriceScale: { visible: extraInd.cm, borderColor: "transparent", minimumWidth: 62, textColor: "transparent" },
           });
 
           rsiSeries = rsiChart.addLineSeries({
@@ -1047,8 +1063,8 @@
             layout: { background: { color: "#0b1220" }, textColor: "#94a3b8" },
             grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "transparent" } },
             timeScale: { borderColor: "#334155", barSpacing: 9, visible: true },
-            rightPriceScale: { borderColor: "#334155", scaleMargins: { top: 0.12, bottom: 0.12 } },
-            leftPriceScale: { visible: true, borderColor: "#334155", scaleMargins: { top: 0.12, bottom: 0.12 } },
+            rightPriceScale: { borderColor: "#334155", minimumWidth: 62, scaleMargins: { top: 0.12, bottom: 0.12 } },
+            leftPriceScale: { visible: true, borderColor: "#334155", minimumWidth: 62, scaleMargins: { top: 0.12, bottom: 0.12 } },
           });
 
           histSeries = macdChart.addHistogramSeries({ priceScaleId: "right", priceLineVisible: false, lastValueVisible: false });
@@ -1071,7 +1087,6 @@
           macdRo.observe(macdEl);
         }
 
-        // Sync zoom & scroll across main price, RSI, and MACD+CompMom panes
         let syncing = false;
         const syncAll = (srcChart, range) => {
           if (syncing || !range) return;
@@ -1203,9 +1218,9 @@
         if (inst.rsiSeries && bars.length) {
           const rsiData = computeRSI(bars, 14);
           inst.rsiSeries.setData(rsiData);
-          const lastPt = rsiData[rsiData.length - 1];
+          const lastPt = [...rsiData].reverse().find(p => p.value !== undefined);
           const badge = document.getElementById(`rsiVal_${i}`);
-          if (badge && lastPt && lastPt.value !== undefined) {
+          if (badge && lastPt) {
             badge.textContent = `RSI (14): ${lastPt.value}  •  40 / 60`;
           }
         }
@@ -1220,7 +1235,7 @@
           const cmData = computeComparativeMomentum(bars, benchMap);
           inst.cmSeries.setData(cmData);
 
-          const lastCm = cmData[cmData.length - 1];
+          const lastCm = [...cmData].reverse().find(p => p.value !== undefined);
           const cmBadge = document.getElementById(`cmVal_${i}`);
           if (cmBadge) {
             cmBadge.innerHTML = lastCm
