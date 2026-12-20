@@ -2,7 +2,8 @@
   "monthly_rsi": [
     "IVALUE",
     "CYIENT",
-    "SETL"
+    "SETL",
+    "SPAL"
   ],
   "weekly_rsi": [
     "HMVL",
