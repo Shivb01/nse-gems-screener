@@ -1,0 +1,340 @@
+import io
+import json
+import os
+import time
+from datetime import datetime, timezone, timedelta
+import numpy as np
+import pandas as pd
+import requests
+import yfinance as yf
+
+# ── Configuration ─────────────────────────────────────────────────────────────
+DEFAULT_MIN_MCAP_M = 500.0
+DEFAULT_MAX_MCAP_M = 50000.0
+MIN_PRICE = 5.0
+BATCH_SIZE = 150
+IST = timezone(timedelta(hours=5, minutes=30))
+US_SYMBOLS_CACHE = "us_symbols.json"
+
+
+def get_us_symbols():
+    """Fetch US equity symbols (NASDAQ + NYSE) with cache fallback."""
+    urls = [
+        "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt",
+        "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt",
+    ]
+    collected = []
+    for url in urls:
+        try:
+            resp = requests.get(url, timeout=30)
+            resp.raise_for_status()
+            lines = [ln for ln in resp.text.splitlines() if ln and not ln.startswith("File Creation Time")]
+            if len(lines) < 50:
+                continue
+            df = pd.read_csv(io.StringIO("\n".join(lines)), sep="|")
+            if "Test Issue" in df.columns:
+                df = df[df["Test Issue"] == "N"]
+            if "ETF" in df.columns:
+                df = df[df["ETF"] == "N"]
+            col = "Symbol" if "Symbol" in df.columns else "ACT Symbol"
+            if col in df.columns:
+                syms = [
+                    str(s).strip().replace(".", "-")
+                    for s in df[col].dropna().unique()
+                    if str(s).strip().isalpha() and len(str(s).strip()) <= 5
+                ]
+                collected.extend(syms)
+        except Exception as e:
+            print(f"US symbol source failed ({url}): {e}")
+
+    symbols = sorted(list(set(collected)))
+    if len(symbols) > 500:
+        with open(US_SYMBOLS_CACHE, "w", encoding="utf-8") as f:
+            json.dump(symbols, f)
+        print(f"Loaded {len(symbols)} US equity symbols.")
+        return symbols
+
+    if os.path.exists(US_SYMBOLS_CACHE):
+        with open(US_SYMBOLS_CACHE, "r", encoding="utf-8") as f:
+            cached = json.load(f)
+        if len(cached) > 200:
+            print(f"Loaded {len(cached)} US symbols from cache.")
+            return cached
+
+    # Fallback core liquid universe
+    return [
+        "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "AMD", "PLTR", "SOFI",
+        "CRWD", "SNOW", "NET", "DDOG", "MDB", "COIN", "HOOD", "RKLB", "ASTS", "IONQ",
+        "ARM", "SMCI", "AVGO", "MU", "MRVL", "SHOP", "MELI", "NU", "CELH", "DUOL",
+    ]
+
+
+def resample_ohlc(df, rule):
+    """Resample daily OHLCV into Weekly ('W-FRI') or Monthly ('ME') bars."""
+    agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
+    return df.resample(rule).agg(agg).dropna()
+
+
+def fetch_us_benchmark():
+    """Fetch 5y daily/weekly/monthly benchmark maps (Russell 2000 / S&P 500)."""
+    for ticker in ["^RUT", "^GSPC"]:
+        try:
+            df = yf.download(ticker, period="5y", interval="1d", auto_adjust=True, progress=False)
+            if df is None or df.empty or len(df) < 100:
+                continue
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+            df = df.dropna(subset=["Close"])
+            d_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in df.iterrows()}
+            w_df = resample_ohlc(df, "W-FRI")
+            w_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in w_df.iterrows()}
+            m_df = resample_ohlc(df, "ME")
+            m_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in m_df.iterrows()}
+            print(f"Loaded US benchmark ({ticker}): {len(d_map)} daily bars.")
+            return {"symbol": ticker, "d": d_map, "w": w_map, "m": m_map}
+        except Exception as e:
+            print(f"Benchmark failed ({ticker}): {e}")
+    return {"symbol": "unavailable", "d": {}, "w": {}, "m": {}}
+
+
+def calc_rsi(series, period=14):
+    delta = series.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    return 100 - (100 / (1 + rs))
+
+
+def check_comp_mom_macd_cross(w_df, bench_w_map, lookback_weeks=5):
+    """Weekly scan: MACD > Signal on latest bar + normalized Comp Mom diff cross in past ~30 days."""
+    if not bench_w_map or len(w_df) < 40:
+        return False, None
+    closes = w_df["Close"].astype(float)
+    dates = [pd.Timestamp(idx).strftime("%Y-%m-%d") for idx in w_df.index]
+
+    ratios, last_b = [], None
+    for c, d in zip(closes.values, dates):
+        if d in bench_w_map and bench_w_map[d] > 0:
+            last_b = bench_w_map[d]
+        ratios.append(c / last_b if (last_b and last_b > 0) else np.nan)
+
+    ratio_s = pd.Series(ratios, index=w_df.index).dropna()
+    if len(ratio_s) < 30:
+        return False, None
+
+    ema20_r = ratio_s.ewm(span=20, adjust=False).mean()
+    diff_s = ema20_r - ema20_r.ewm(span=5, adjust=False).mean()
+
+    macd_s = closes.ewm(span=12, adjust=False).mean() - closes.ewm(span=26, adjust=False).mean()
+    sig_s = macd_s.ewm(span=9, adjust=False).mean()
+
+    aligned = pd.DataFrame({"diff": diff_s, "macd": macd_s, "sig": sig_s}).dropna().tail(60)
+    if len(aligned) < lookback_weeks + 2:
+        return False, None
+
+    latest_diff = float(aligned["diff"].iloc[-1])
+    if float(aligned["macd"].iloc[-1]) <= float(aligned["sig"].iloc[-1]):
+        return False, round(latest_diff, 6)
+
+    d_min, d_max = aligned["diff"].min(), aligned["diff"].max()
+    m_min, m_max = aligned["macd"].min(), aligned["macd"].max()
+    if (d_max - d_min) == 0 or (m_max - m_min) == 0:
+        return False, round(latest_diff, 6)
+
+    d_norm = (aligned["diff"] - d_min) / (d_max - d_min)
+    m_norm = (aligned["macd"] - m_min) / (m_max - m_min)
+
+    crossed_up = any(
+        (d_norm.iloc[k - 1] <= m_norm.iloc[k - 1]) and (d_norm.iloc[k] > m_norm.iloc[k])
+        for k in range(-lookback_weeks, 0)
+    )
+    return bool(crossed_up), round(latest_diff, 6)
+
+
+def format_candles(df, limit=500):
+    sub = df.tail(limit)
+    return [
+        {
+            "time": idx.strftime("%Y-%m-%d"),
+            "open": round(float(r["Open"]), 2),
+            "high": round(float(r["High"]), 2),
+            "low": round(float(r["Low"]), 2),
+            "close": round(float(r["Close"]), 2),
+            "volume": int(r["Volume"]) if ("Volume" in r and pd.notna(r["Volume"])) else 0,
+        }
+        for idx, r in sub.iterrows()
+    ]
+
+
+def fetch_us_fundamentals(sym):
+    try:
+        info = yf.Ticker(sym).info or {}
+        mcap_usd = info.get("marketCap")
+        if not mcap_usd:
+            return None
+        mcap_m = mcap_usd / 1e6
+        if mcap_m < DEFAULT_MIN_MCAP_M:
+            return None
+
+        roe = info.get("returnOnEquity")
+        roe_pct = round(roe * 100, 2) if roe is not None else None
+        pb = info.get("priceToBook")
+        ps = info.get("priceToSalesTrailing12Months")
+        pe = info.get("trailingPE")
+        rev_g = info.get("revenueGrowth")
+        de = info.get("debtToEquity")
+        sector = info.get("sector") or "Other"
+        industry = info.get("industry") or sector
+
+        return {
+            "name": info.get("shortName") or sym,
+            "sector": sector,
+            "industry": industry,
+            "mcap_m": round(mcap_m, 1),
+            "pb": round(pb, 2) if pb and pb > 0 else None,
+            "roce": roe_pct,
+            "ps": round(ps, 2) if ps and ps > 0 else None,
+            "sales_growth": round(rev_g * 100, 2) if rev_g is not None else None,
+            "pe": round(pe, 2) if pe and pe > 0 else None,
+            "de": round(de / 100, 2) if de is not None else None,
+            "quarters": [],
+        }
+    except Exception:
+        return None
+
+
+def score_and_rank(records):
+    if not records:
+        return []
+    df = pd.DataFrame(records)
+    p_pb = ((1 - df["pb"].rank(pct=True)) * 100).fillna(50.0)
+    p_roce = (df["roce"].rank(pct=True) * 100).fillna(50.0)
+    p_ps = ((1 - df["ps"].rank(pct=True)) * 100).fillna(50.0)
+    p_down = ((1 - df["down_pct"].rank(pct=True)) * 100).fillna(50.0)
+    p_sales = (df["sales_growth"].rank(pct=True) * 100).fillna(50.0)
+    p_pe = ((1 - df["pe"].rank(pct=True)) * 100).fillna(50.0)
+    p_de = ((1 - df["de"].rank(pct=True)) * 100).fillna(50.0)
+
+    df["score"] = (
+        0.20 * p_pb + 0.20 * p_roce + 0.20 * p_ps + 0.15 * p_down
+        + 0.10 * p_sales + 0.10 * p_pe + 0.05 * p_de
+    ).round(1)
+    df = df.sort_values("score", ascending=False).reset_index(drop=True)
+    df["rank"] = df.index + 1
+    return df.replace({np.nan: None}).to_dict(orient="records")
+
+
+def main():
+    symbols = get_us_symbols()
+    benchmark = fetch_us_benchmark()
+
+    raw_dfs = {}
+    candidates = set()
+
+    for i in range(0, len(symbols), BATCH_SIZE):
+        batch = symbols[i : i + BATCH_SIZE]
+        print(f"US batch {i // BATCH_SIZE + 1} ({len(batch)} tickers)...")
+        try:
+            raw = yf.download(batch, period="5y", interval="1d", group_by="ticker", auto_adjust=True, progress=False, threads=True)
+        except Exception as e:
+            print(f"Batch error: {e}")
+            continue
+
+        for sym in batch:
+            try:
+                sdf = raw[sym].dropna().copy() if len(batch) > 1 else raw.dropna().copy()
+                if len(sdf) < 200:
+                    continue
+                last_close = float(sdf["Close"].iloc[-1])
+                if last_close < MIN_PRICE:
+                    continue
+                high_52w = float(sdf["High"].tail(252).max())
+                near_52w = last_close > (0.76 * high_52w)
+
+                w_df = resample_ohlc(sdf, "W-FRI")
+                w_rsi = calc_rsi(w_df["Close"], 14)
+                near_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 56
+
+                m_df = resample_ohlc(sdf, "ME")
+                m_rsi = calc_rsi(m_df["Close"], 14)
+                near_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 56
+
+                near_cm_macd, _ = check_comp_mom_macd_cross(w_df, benchmark["w"], lookback_weeks=5)
+                if near_monthly or near_weekly or near_52w or near_cm_macd:
+                    candidates.add(sym)
+                    raw_dfs[sym] = sdf
+            except Exception:
+                continue
+
+    print(f"Fetching fundamentals for {len(candidates)} US candidates...")
+    passed = {"monthly_rsi": [], "weekly_rsi": [], "high_52w": [], "cm_macd": []}
+    tech_cache, fund_map = {}, {}
+
+    for sym in sorted(candidates):
+        f = fetch_us_fundamentals(sym)
+        if not f:
+            time.sleep(0.08)
+            continue
+        sdf = raw_dfs[sym]
+        last_close = float(sdf["Close"].iloc[-1])
+        high_52w = float(sdf["High"].tail(252).max())
+        down_pct = round(((high_52w - last_close) / high_52w) * 100, 2)
+
+        w_df = resample_ohlc(sdf, "W-FRI")
+        w_rsi = calc_rsi(w_df["Close"], 14)
+        m_df = resample_ohlc(sdf, "ME")
+        m_rsi = calc_rsi(m_df["Close"], 14)
+
+        hit_52w = last_close > (0.80 * high_52w)
+        hit_weekly = len(w_rsi) >= 2 and w_rsi.iloc[-1] > 60 and w_rsi.iloc[-2] <= 60
+        hit_monthly = len(m_rsi) >= 2 and m_rsi.iloc[-1] > 60 and m_rsi.iloc[-2] <= 60
+        hit_cm_macd, cm_diff = check_comp_mom_macd_cross(w_df, benchmark["w"], lookback_weeks=5)
+
+        if hit_monthly or hit_weekly or hit_52w or hit_cm_macd:
+            if hit_monthly:
+                passed["monthly_rsi"].append(sym)
+            if hit_weekly:
+                passed["weekly_rsi"].append(sym)
+            if hit_52w:
+                passed["high_52w"].append(sym)
+            if hit_cm_macd:
+                passed["cm_macd"].append(sym)
+
+            fund_map[sym] = f
+            tech_cache[sym] = {
+                "symbol": sym,
+                "cmp": round(last_close, 2),
+                "down_pct": down_pct,
+                "cm_diff": cm_diff,
+                "candles_d": format_candles(sdf, 500),
+                "candles_w": format_candles(w_df, 260),
+                "candles_m": format_candles(m_df, 120),
+            }
+        time.sleep(0.1)
+
+    charts, screens_out = {}, {}
+    for key, sym_list in passed.items():
+        rows = []
+        for sym in sym_list:
+            if sym in fund_map:
+                t = tech_cache[sym]
+                rows.append({"symbol": sym, "cmp": t["cmp"], "down_pct": t["down_pct"], "cm_diff": t.get("cm_diff"), **fund_map[sym]})
+                if sym not in charts:
+                    charts[sym] = {"d": t["candles_d"], "w": t["candles_w"], "m": t["candles_m"]}
+        screens_out[key] = score_and_rank(rows)
+
+    payload = {
+        "updated_at": datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST"),
+        "benchmark": benchmark,
+        "screens": screens_out,
+        "charts": charts,
+    }
+    with open("us_data.json", "w", encoding="utf-8") as f:
+        json.dump(payload, f, separators=(",", ":"))
+    print("Saved us_data.json successfully.")
+
+
+if __name__ == "__main__":
+    main()
