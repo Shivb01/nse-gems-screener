@@ -1,37 +1,33 @@
-name: Daily NSE Screener Update
+name: Daily Multi-Market Screener Update
 
 on:
   schedule:
-    # Primary run: 6:17 PM IST (12:47 UTC), Monday to Friday (after NSE EOD settles)
-    - cron: '47 12 * * 1-5'
-    # Backup run: 8:47 PM IST (15:17 UTC), Monday to Friday (catches any late Yahoo EOD updates)
-    - cron: '17 15 * * 1-5'
-  workflow_dispatch: # Lets you click "Run workflow" manually anytime
+    - cron: "30 17 * * 1-5" # NSE + MF post-close (~11:00 PM IST)
+    - cron: "30 22 * * 1-5" # US post-close (~4:00 AM IST)
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  update-screener:
+  update:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-
-      - name: Install dependencies
-        run: pip install yfinance pandas numpy requests
-
-      - name: Run NSE Screener
-        run: python screener.py
-
-      - name: Commit and push updated data.json
+          python-version: "3.11"
+      - run: pip install requests pandas numpy yfinance
+      - run: |
+          if [ "${{ github.event.schedule }}" = "30 22 * * 1-5" ]; then
+            python us_screener.py
+          else
+            python screener.py
+            python mf_screener.py
+          fi
+      - name: Commit updated JSON snapshots
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data.json nse_symbols.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Daily NSE screener update" && git pull --rebase origin main && git push)
+          git add data.json mf_data.json us_data.json 2>/dev/null || true
+          git diff --staged --quiet || (git commit -m "Update screener snapshots" && git push)
