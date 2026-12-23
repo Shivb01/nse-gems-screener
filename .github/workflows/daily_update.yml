@@ -20,14 +20,16 @@ jobs:
       - run: pip install requests pandas numpy yfinance
       - run: |
           if [ "${{ github.event.schedule }}" = "30 22 * * 1-5" ]; then
-            python us_screener.py
+            [ -f us_screener.py ] && python us_screener.py || echo "us_screener.py not present yet, skipping."
           else
-            python screener.py
-            python mf_screener.py
+            [ -f screener.py ] && python screener.py
+            [ -f mf_screener.py ] && python mf_screener.py || echo "mf_screener.py not present yet, skipping."
           fi
       - name: Commit updated JSON snapshots
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data.json mf_data.json us_data.json 2>/dev/null || true
+          for f in data.json mf_data.json us_data.json; do
+            [ -f "$f" ] && git add "$f"
+          done
           git diff --staged --quiet || (git commit -m "Update screener snapshots" && git push)
