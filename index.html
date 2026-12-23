@@ -101,7 +101,7 @@
       </div>
       <span id="updated" class="muted">Loading...</span>
     </div>
-    <div class="muted desktop-hint"><strong>▲ Up</strong> / <strong>▼ Down</strong> • HA overlays compute on HA series</div>
+    <div class="muted desktop-hint"><strong>▲ Up</strong> / <strong>▼ Down</strong> • MF candles derived from daily NAV • HA overlays compute on HA bars</div>
   </header>
 
   <div class="tabs">
@@ -250,12 +250,10 @@
     let currentRows = [];
     let chartInstances = [];
 
-    // Per-market watchlists persisted together
     const WL_KEY = "multimarket_watchlists_v1";
     const GH_TOKEN_KEY = "nse_gems_gh_token_v1";
     const GH_REPO = "Shivb01/nse-gems-screener";
 
-    function emptyMarketWL() { return { monthly_rsi: [], weekly_rsi: [], high_52w: [], cm_macd: [] }; }
     function normalizeAllWL(raw) {
       const o = raw && typeof raw === "object" ? raw : {};
       const cleanM = (m) => {
@@ -290,17 +288,19 @@
       if (sync) syncWatchlistsGitHub();
     }
 
-    // Heikin-Ashi transform (works on OHLC bars or NAV value series)
+    function navSeriesToCandles(pts) {
+      if (!Array.isArray(pts) || !pts.length) return [];
+      return pts.map((p, i) => {
+        const close = Number(p.value);
+        const open = i === 0 ? close : Number(pts[i - 1].value);
+        const high = Math.max(open, close);
+        const low = Math.min(open, close);
+        return { time: p.time, open, high, low, close, volume: 0 };
+      });
+    }
+
     function toHeikinAshi(bars) {
       if (!Array.isArray(bars) || !bars.length) return [];
-      const isLine = bars[0].open === undefined;
-      if (isLine) {
-        return bars.map((p, i) => {
-          const prev = i > 0 ? bars[i - 1].value : p.value;
-          const v = +((prev + p.value) / 2).toFixed(4);
-          return { time: p.time, value: v };
-        });
-      }
       const out = [];
       let prevOpen = bars[0].open, prevClose = bars[0].close;
       for (let i = 0; i < bars.length; i++) {
@@ -309,10 +309,10 @@
         const haOpen = i === 0 ? (b.open + b.close) / 2 : (prevOpen + prevClose) / 2;
         out.push({
           time: b.time,
-          open: +haOpen.toFixed(2),
-          high: +Math.max(b.high, haOpen, haClose).toFixed(2),
-          low: +Math.min(b.low, haOpen, haClose).toFixed(2),
-          close: +haClose.toFixed(2),
+          open: +haOpen.toFixed(4),
+          high: +Math.max(b.high, haOpen, haClose).toFixed(4),
+          low: +Math.min(b.low, haOpen, haClose).toFixed(4),
+          close: +haClose.toFixed(4),
           volume: b.volume ?? 0,
         });
         prevOpen = haOpen; prevClose = haClose;
@@ -322,18 +322,17 @@
 
     function seriesClosePoints(bars) {
       if (!bars.length) return [];
-      if (bars[0].value !== undefined) return bars.map(p => ({ time: p.time, value: p.value }));
-      return bars.map(b => ({ time: b.time, value: b.close }));
+      if (bars[0].close !== undefined) return bars.map(b => ({ time: b.time, value: b.close }));
+      return bars.map(p => ({ time: p.time, value: p.value }));
     }
 
-    // Indicators
     const DEFAULT_MA = [
       { type: "SMA", period: 200, color: "#fef08a", enabled: true },
       { type: "EMA", period: 50,  color: "#3b82f6", enabled: true },
       { type: "EMA", period: 20,  color: "#f472b6", enabled: true },
     ];
     let indicators = JSON.parse(JSON.stringify(DEFAULT_MA));
-    let extraInd = { volume: true, rsi: true, cm: true };
+    let extraInd = { rsi: true, cm: true };
 
     function computeSMA(pts, period) {
       const out = []; let sum = 0;
@@ -422,9 +421,10 @@
       const grid = document.getElementById("chartsGrid");
       grid.className = "charts-grid" + (viewMode === 2 ? " cols-2" : viewMode === 3 ? " cols-3" : "");
       const panes = viewMode === 1 ? [{ tf: activeTf, title: activeTf.toUpperCase() }] : viewMode === 2 ? [{ tf: "d", title: "1D" }, { tf: "w", title: "1W" }] : [{ tf: "d", title: "1D" }, { tf: "w", title: "1W" }, { tf: "m", title: "1M" }];
+      const modeTag = heikinAshi ? " (HA)" : (activeMarket === "mf" ? " (NAV Candles)" : "");
       grid.innerHTML = panes.map((p, i) => `
         <div class="chart-box">
-          <div class="chart-box-label"><span>${p.title}${heikinAshi ? " (HA)" : ""}</span><span id="paneInfo_${i}"></span></div>
+          <div class="chart-box-label"><span>${p.title}${modeTag}</span><span id="paneInfo_${i}"></span></div>
           <div class="chart-canvas" id="chartCanvas_${i}"></div>
           ${extraInd.rsi ? `<div class="rsi-wrap"><div class="rsi-badge" id="rsiVal_${i}">RSI(14)</div><div class="rsi-canvas" id="rsiCanvas_${i}"></div></div>` : ""}
           ${extraInd.cm ? `<div class="macd-wrap"><div class="macd-badge" id="cmVal_${i}">MACD + Comp Mom</div><div class="macd-canvas" id="macdCanvas_${i}"></div></div>` : ""}
@@ -439,10 +439,13 @@
           rightPriceScale: { borderColor: "#334155", minimumWidth: 62 },
           leftPriceScale: { visible: extraInd.cm, borderColor: "transparent", minimumWidth: 62, textColor: "transparent" },
         });
-        const isCandleMarket = activeMarket !== "mf";
-        const mainSeries = isCandleMarket
-          ? chart.addCandlestickSeries({ upColor: "#22c55e", downColor: "#ef4444", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#ef4444" })
-          : chart.addAreaSeries({ lineColor: "#38bdf8", topColor: "rgba(56,189,248,0.28)", bottomColor: "rgba(56,189,248,0.01)", lineWidth: 2 });
+        const mainSeries = chart.addCandlestickSeries({
+          upColor: "#22c55e",
+          downColor: "#ef4444",
+          borderVisible: false,
+          wickUpColor: "#22c55e",
+          wickDownColor: "#ef4444",
+        });
         const ro = new ResizeObserver(() => { if (el.clientWidth > 0 && el.clientHeight > 0) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); });
         ro.observe(el);
 
@@ -508,8 +511,11 @@
         inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch(e){} });
         inst.maSeries = [];
 
-        const rawBars = (data.charts[id] && data.charts[id][inst.tf]) || [];
-        const bars = heikinAshi ? toHeikinAshi(rawBars) : rawBars;
+        const rawSeries = (data.charts[id] && data.charts[id][inst.tf]) || [];
+        const baseBars = (rawSeries.length && rawSeries[0].open === undefined)
+          ? navSeriesToCandles(rawSeries)
+          : rawSeries;
+        const bars = heikinAshi ? toHeikinAshi(baseBars) : baseBars;
         inst.mainSeries.setData(bars);
 
         const closePts = seriesClosePoints(bars);
@@ -638,7 +644,7 @@
       if (!CACHE[m]) {
         document.getElementById("updated").textContent = `Loading ${m.toUpperCase()}...`;
         try { CACHE[m] = await (await fetch(`${cfg.file}?t=${Date.now()}`)).json(); }
-        catch (e) { document.getElementById("updated").textContent = `Missing ${cfg.file}`; return; }
+        catch (e) { document.getElementById("updated").textContent = `Missing ${cfg.file} — run GitHub Action once`; return; }
       }
       document.getElementById("updated").textContent = `Updated: ${CACHE[m].updated_at}`;
       rebuildChartGrid();
