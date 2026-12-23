@@ -5,6 +5,11 @@ on:
     - cron: "30 17 * * 1-5" # NSE + MF post-close (~11:00 PM IST)
     - cron: "30 22 * * 1-5" # US post-close (~4:00 AM IST)
   workflow_dispatch:
+    inputs:
+      market:
+        description: "Run all, nse+mf, or us"
+        required: false
+        default: "all"
 
 permissions:
   contents: write
@@ -19,11 +24,19 @@ jobs:
           python-version: "3.11"
       - run: pip install requests pandas numpy yfinance
       - run: |
-          if [ "${{ github.event.schedule }}" = "30 22 * * 1-5" ]; then
-            [ -f us_screener.py ] && python us_screener.py || echo "us_screener.py not present yet, skipping."
-          else
-            [ -f screener.py ] && python screener.py
-            [ -f mf_screener.py ] && python mf_screener.py || echo "mf_screener.py not present yet, skipping."
+          MODE="${{ github.event.inputs.market || 'all' }}"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ github.event.schedule }}" = "30 22 * * 1-5" ]; then
+            MODE="us"
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            MODE="nse_mf"
+          fi
+
+          if [ "$MODE" = "us" ] || [ "$MODE" = "all" ]; then
+            [ -f us_screener.py ] && python us_screener.py || echo "us_screener.py missing"
+          fi
+          if [ "$MODE" = "nse_mf" ] || [ "$MODE" = "all" ]; then
+            [ -f screener.py ] && python screener.py || echo "screener.py missing"
+            [ -f mf_screener.py ] && python mf_screener.py || echo "mf_screener.py missing"
           fi
       - name: Commit updated JSON snapshots
         run: |
