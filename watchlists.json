@@ -1,34 +1,20 @@
 {
-  "monthly_rsi": [
-    "IVALUE",
-    "CYIENT",
-    "SETL",
-    "SPAL",
-    "SOLARA",
-    "GMMPFAUDLR"
-  ],
-  "weekly_rsi": [
-    "HMVL",
-    "BLSE",
-    "JUBLPHARMA",
-    "BBOX",
-    "SAKAR",
-    "CYIENTDLM",
-    "VSSL",
-    "SSWL",
-    "SPAL",
-    "SOLARA",
-    "CENTUM"
-  ],
-  "high_52w": [],
-  "cm_macd": [
-    "INDUSINDBK",
-    "EXIDEIND",
-    "MEDANTA",
-    "GRAPHITE",
-    "NH",
-    "FINEORG",
-    "GREAVESCOT",
-    "DATAPATTNS"
-  ]
+  "nse": {
+    "monthly_rsi": [],
+    "weekly_rsi": [],
+    "high_52w": [],
+    "cm_macd": []
+  },
+  "mf": {
+    "monthly_rsi": [],
+    "weekly_rsi": [],
+    "high_52w": [],
+    "cm_macd": []
+  },
+  "us": {
+    "monthly_rsi": [],
+    "weekly_rsi": [],
+    "high_52w": [],
+    "cm_macd": []
+  }
 }
