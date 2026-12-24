@@ -218,7 +218,7 @@
     };
 
     const CACHE = { nse: null, mf: null, us: null };
-    const SNAPSHOT_CACHE_PREFIX = "mm_snapshot_v1_";
+    const SNAPSHOT_CACHE_PREFIX = "mm_snapshot_v2_";
     let activeMarket = "nse";
     let activeTab = "monthly_rsi";
     let activeTf = "d";
@@ -240,6 +240,13 @@
     const GH_TOKEN_KEY = "nse_gems_gh_token_v1";
     const GH_REPO = "Shivb01/nse-gems-screener";
 
+    // Purge legacy v1 snapshot keys to prevent cross-market collisions
+    try {
+      Object.keys(localStorage)
+        .filter(k => k.startsWith("mm_snapshot_v1_"))
+        .forEach(k => localStorage.removeItem(k));
+    } catch {}
+
     function normalizeAllWL(raw) {
       const o = raw && typeof raw === "object" ? raw : {};
       const cleanM = (m) => {
@@ -251,19 +258,32 @@
     }
     let allWatchlists = normalizeAllWL(JSON.parse(localStorage.getItem(WL_KEY) || "{}"));
 
+    function isValidMarketPayload(market, payload) {
+      if (!payload || !payload.screens || typeof payload.screens !== "object") return false;
+      const sample =
+        payload.screens.monthly_rsi?.[0] ||
+        payload.screens.weekly_rsi?.[0] ||
+        payload.screens.high_52w?.[0] ||
+        payload.screens.cm_macd?.[0];
+      if (!sample) return true;
+      if (market === "mf") return sample.code !== undefined || sample.nav !== undefined;
+      return sample.symbol !== undefined && sample.code === undefined;
+    }
+
     function readCachedSnapshot(market) {
       try {
         const raw = localStorage.getItem(SNAPSHOT_CACHE_PREFIX + market);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        return parsed && parsed.screens ? parsed : null;
+        return isValidMarketPayload(market, parsed) ? parsed : null;
       } catch { return null; }
     }
+
     function writeCachedSnapshot(market, payload) {
       try { localStorage.setItem(SNAPSHOT_CACHE_PREFIX + market, JSON.stringify(payload)); } catch {}
     }
 
-    async function fetchSnapshotWithRetry(file, retries = 2) {
+    async function fetchSnapshotWithRetry(file, market, retries = 2) {
       let lastErr;
       for (let attempt = 0; attempt <= retries; attempt++) {
         try {
@@ -271,7 +291,7 @@
           const res = await fetch(`${file}?v=${bucket}`, { cache: "default" });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
-          if (!json || !json.screens) throw new Error("Invalid snapshot shape");
+          if (!isValidMarketPayload(market, json)) throw new Error(`Payload mismatch for ${market}`);
           return json;
         } catch (err) {
           lastErr = err;
@@ -675,7 +695,7 @@
       document.getElementById("minMcapInput").value = cfg.defaultMin;
       document.getElementById("maxMcapInput").value = "";
 
-      const cached = CACHE[m] || readCachedSnapshot(m);
+      const cached = (CACHE[m] && isValidMarketPayload(m, CACHE[m]) ? CACHE[m] : null) || readCachedSnapshot(m);
       if (cached) {
         CACHE[m] = cached;
         document.getElementById("updated").textContent = `Updated: ${cached.updated_at} (syncing...)`;
@@ -686,7 +706,7 @@
       }
 
       try {
-        const fresh = await fetchSnapshotWithRetry(cfg.file);
+        const fresh = await fetchSnapshotWithRetry(cfg.file, m);
         CACHE[m] = fresh;
         writeCachedSnapshot(m, fresh);
         document.getElementById("updated").textContent = `Updated: ${fresh.updated_at}`;
