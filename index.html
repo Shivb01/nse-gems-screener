@@ -67,14 +67,10 @@
     .macd-badge { position: absolute; top: 3px; left: 68px; z-index: 4; font-size: 10.5px; color: var(--muted); pointer-events: none; }
     .macd-canvas { width: 100%; height: 100%; }
     .muted { color: var(--muted); font-size: 12px; }
-    .pos { color: var(--green); font-weight: 600; }
-    .neg { color: var(--red); font-weight: 600; }
 
     .popover-modal { position: absolute; top: 96px; right: 16px; z-index: 40; background: var(--card); border: 1px solid #475569; border-radius: 8px; padding: 12px; width: min(360px, 92vw); box-shadow: 0 12px 30px rgba(0,0,0,0.55); display: none; }
     .popover-modal.open { display: block; }
     .ind-row { display: grid; grid-template-columns: 22px 68px 64px 36px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
-    .w-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12px; }
-    .w-row input { width: 64px; text-align: right; padding: 3px 6px; }
 
     @media (max-width: 960px) {
       .desktop-hint { display: none; }
@@ -119,7 +115,8 @@
 
     <span class="tab-actions" style="margin-left:auto; display:flex; gap:6px;">
       <select id="groupFilterSelect"><option value="">All</option></select>
-      <button id="openWeightsBtn">⚖ Weights</button>
+      <button id="downloadCsvBtn" title="Download current filtered list as CSV">⬇ CSV</button>
+      <button id="downloadJsonBtn" title="Download current filtered list as JSON">⬇ JSON</button>
       <button id="wlFilterBtn">Watchlist (0)</button>
       <button id="openSyncBtn">☁ Sync</button>
     </span>
@@ -151,18 +148,6 @@
       <button id="saveGhTokenBtn">Sync GitHub</button>
     </div>
     <div id="ghSyncStatus" class="muted" style="margin-top:4px;"></div>
-  </div>
-
-  <div class="popover-modal" id="weightsModal">
-    <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
-      <strong>Ranking Weights (%)</strong>
-      <button onclick="document.getElementById('weightsModal').classList.remove('open')">✕</button>
-    </div>
-    <div id="weightsEditor"></div>
-    <div style="display:flex; gap:6px; margin-top:8px; align-items:center;">
-      <span id="weightSumLabel" class="muted"></span>
-      <button id="resetWeightsBtn" style="margin-left:auto;">Reset</button>
-    </div>
   </div>
 
   <div class="layout mob-list" id="mainLayout">
@@ -233,6 +218,7 @@
     };
 
     const CACHE = { nse: null, mf: null, us: null };
+    const SNAPSHOT_CACHE_PREFIX = "mm_snapshot_v1_";
     let activeMarket = "nse";
     let activeTab = "monthly_rsi";
     let activeTf = "d";
@@ -265,6 +251,36 @@
     }
     let allWatchlists = normalizeAllWL(JSON.parse(localStorage.getItem(WL_KEY) || "{}"));
 
+    function readCachedSnapshot(market) {
+      try {
+        const raw = localStorage.getItem(SNAPSHOT_CACHE_PREFIX + market);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        return parsed && parsed.screens ? parsed : null;
+      } catch { return null; }
+    }
+    function writeCachedSnapshot(market, payload) {
+      try { localStorage.setItem(SNAPSHOT_CACHE_PREFIX + market, JSON.stringify(payload)); } catch {}
+    }
+
+    async function fetchSnapshotWithRetry(file, retries = 2) {
+      let lastErr;
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const bucket = Math.floor(Date.now() / 60000);
+          const res = await fetch(`${file}?v=${bucket}`, { cache: "default" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const json = await res.json();
+          if (!json || !json.screens) throw new Error("Invalid snapshot shape");
+          return json;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < retries) await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+        }
+      }
+      throw lastErr;
+    }
+
     async function syncWatchlistsGitHub() {
       const token = (localStorage.getItem(GH_TOKEN_KEY) || "").trim();
       if (!token) return;
@@ -278,14 +294,45 @@
         const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(allWatchlists, null, 2))));
         const p = await fetch(url, { method: "PUT", headers, body: JSON.stringify({ message: "Sync watchlists.json", content: b64, ...(sha ? { sha } : {}) }) });
         st.textContent = p.ok ? "✓ Synced to GitHub" : `Sync error (${p.status})`;
-      } catch (e) { st.textContent = "Sync failed"; }
+      } catch { st.textContent = "Sync failed"; }
     }
 
     function saveAllWL(sync = true) {
       allWatchlists = normalizeAllWL(allWatchlists);
-      try { localStorage.setItem(WL_KEY, JSON.stringify(allWatchlists)); } catch (e) {}
+      try { localStorage.setItem(WL_KEY, JSON.stringify(allWatchlists)); } catch {}
       document.getElementById("wlTransferBox").value = JSON.stringify(allWatchlists);
       if (sync) syncWatchlistsGitHub();
+    }
+
+    function downloadFile(filename, content, mime) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function exportCurrentList(format) {
+      if (!currentRows.length) return alert("No rows to export.");
+      const stamp = new Date().toISOString().slice(0, 10);
+      const baseName = `${activeMarket}_${activeTab}_${stamp}`;
+      const cleanRows = currentRows.map(({ quarters, ...rest }) => rest);
+
+      if (format === "json") {
+        downloadFile(`${baseName}.json`, JSON.stringify(cleanRows, null, 2), "application/json");
+        return;
+      }
+      const cols = Object.keys(cleanRows[0]);
+      const esc = v => {
+        const s = v === null || v === undefined ? "" : String(v);
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const csv = [cols.join(","), ...cleanRows.map(r => cols.map(c => esc(r[c])).join(","))].join("\n");
+      downloadFile(`${baseName}.csv`, csv, "text/csv;charset=utf-8;");
     }
 
     function navSeriesToCandles(pts) {
@@ -293,9 +340,7 @@
       return pts.map((p, i) => {
         const close = Number(p.value);
         const open = i === 0 ? close : Number(pts[i - 1].value);
-        const high = Math.max(open, close);
-        const low = Math.min(open, close);
-        return { time: p.time, open, high, low, close, volume: 0 };
+        return { time: p.time, open, high: Math.max(open, close), low: Math.min(open, close), close, volume: 0 };
       });
     }
 
@@ -308,12 +353,10 @@
         const haClose = (b.open + b.high + b.low + b.close) / 4;
         const haOpen = i === 0 ? (b.open + b.close) / 2 : (prevOpen + prevClose) / 2;
         out.push({
-          time: b.time,
-          open: +haOpen.toFixed(4),
+          time: b.time, open: +haOpen.toFixed(4),
           high: +Math.max(b.high, haOpen, haClose).toFixed(4),
           low: +Math.min(b.low, haOpen, haClose).toFixed(4),
-          close: +haClose.toFixed(4),
-          volume: b.volume ?? 0,
+          close: +haClose.toFixed(4), volume: b.volume ?? 0,
         });
         prevOpen = haOpen; prevClose = haClose;
       }
@@ -322,8 +365,7 @@
 
     function seriesClosePoints(bars) {
       if (!bars.length) return [];
-      if (bars[0].close !== undefined) return bars.map(b => ({ time: b.time, value: b.close }));
-      return bars.map(p => ({ time: p.time, value: p.value }));
+      return bars.map(b => ({ time: b.time, value: b.close !== undefined ? b.close : b.value }));
     }
 
     const DEFAULT_MA = [
@@ -411,7 +453,7 @@
     function redrawChart() { if (selectedIndex >= 0) loadChart(selectedIndex, false); }
 
     function rebuildChartGrid() {
-      chartInstances.forEach(c => { try { c.ro.disconnect(); c.chart.remove(); } catch(e){} try { c.rsiRo?.disconnect(); c.rsiChart?.remove(); } catch(e){} try { c.macdRo?.disconnect(); c.macdChart?.remove(); } catch(e){} });
+      chartInstances.forEach(c => { try { c.ro.disconnect(); c.chart.remove(); } catch{} try { c.rsiRo?.disconnect(); c.rsiChart?.remove(); } catch{} try { c.macdRo?.disconnect(); c.macdChart?.remove(); } catch{} });
       chartInstances = [];
       const layout = document.getElementById("mainLayout");
       layout.classList.toggle("mode-2", viewMode === 2);
@@ -439,13 +481,7 @@
           rightPriceScale: { borderColor: "#334155", minimumWidth: 62 },
           leftPriceScale: { visible: extraInd.cm, borderColor: "transparent", minimumWidth: 62, textColor: "transparent" },
         });
-        const mainSeries = chart.addCandlestickSeries({
-          upColor: "#22c55e",
-          downColor: "#ef4444",
-          borderVisible: false,
-          wickUpColor: "#22c55e",
-          wickDownColor: "#ef4444",
-        });
+        const mainSeries = chart.addCandlestickSeries({ upColor: "#22c55e", downColor: "#ef4444", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#ef4444" });
         const ro = new ResizeObserver(() => { if (el.clientWidth > 0 && el.clientHeight > 0) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); });
         ro.observe(el);
 
@@ -508,13 +544,11 @@
       if (switchMob && window.innerWidth <= 960) setMobilePane("chart");
 
       chartInstances.forEach((inst, i) => {
-        inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch(e){} });
+        inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch{} });
         inst.maSeries = [];
 
         const rawSeries = (data.charts[id] && data.charts[id][inst.tf]) || [];
-        const baseBars = (rawSeries.length && rawSeries[0].open === undefined)
-          ? navSeriesToCandles(rawSeries)
-          : rawSeries;
+        const baseBars = (rawSeries.length && rawSeries[0].open === undefined) ? navSeriesToCandles(rawSeries) : rawSeries;
         const bars = heikinAshi ? toHeikinAshi(baseBars) : baseBars;
         inst.mainSeries.setData(bars);
 
@@ -641,14 +675,27 @@
       document.getElementById("minMcapInput").value = cfg.defaultMin;
       document.getElementById("maxMcapInput").value = "";
 
-      if (!CACHE[m]) {
+      const cached = CACHE[m] || readCachedSnapshot(m);
+      if (cached) {
+        CACHE[m] = cached;
+        document.getElementById("updated").textContent = `Updated: ${cached.updated_at} (syncing...)`;
+        rebuildChartGrid();
+        renderTable(true);
+      } else {
         document.getElementById("updated").textContent = `Loading ${m.toUpperCase()}...`;
-        try { CACHE[m] = await (await fetch(`${cfg.file}?t=${Date.now()}`)).json(); }
-        catch (e) { document.getElementById("updated").textContent = `Missing ${cfg.file} — run GitHub Action once`; return; }
       }
-      document.getElementById("updated").textContent = `Updated: ${CACHE[m].updated_at}`;
-      rebuildChartGrid();
-      renderTable(true);
+
+      try {
+        const fresh = await fetchSnapshotWithRetry(cfg.file);
+        CACHE[m] = fresh;
+        writeCachedSnapshot(m, fresh);
+        document.getElementById("updated").textContent = `Updated: ${fresh.updated_at}`;
+        if (activeMarket === m) { rebuildChartGrid(); renderTable(true); }
+      } catch {
+        document.getElementById("updated").textContent = CACHE[m]
+          ? `Updated: ${CACHE[m].updated_at} (cached)`
+          : `Waiting for ${cfg.file} — check Actions run`;
+      }
     }
 
     document.querySelectorAll(".market-btn").forEach(b => b.onclick = () => switchMarket(b.dataset.market));
@@ -656,6 +703,8 @@
     document.getElementById("minMcapInput").oninput = e => { minMcap = e.target.value === "" ? null : Number(e.target.value); renderTable(true); };
     document.getElementById("maxMcapInput").oninput = e => { maxMcap = e.target.value === "" ? null : Number(e.target.value); renderTable(true); };
     document.getElementById("groupFilterSelect").onchange = e => { groupFilter = e.target.value; renderTable(true); };
+    document.getElementById("downloadCsvBtn").onclick = () => exportCurrentList("csv");
+    document.getElementById("downloadJsonBtn").onclick = () => exportCurrentList("json");
     document.getElementById("wlFilterBtn").onclick = () => { watchlistOnly = !watchlistOnly; renderTable(true); };
     document.getElementById("haToggleBtn").onclick = e => { heikinAshi = !heikinAshi; e.target.classList.toggle("active", heikinAshi); e.target.textContent = heikinAshi ? "HA: On" : "HA: Off"; rebuildChartGrid(); redrawChart(); };
     document.querySelectorAll(".view-btn").forEach(b => b.onclick = () => { document.querySelectorAll(".view-btn").forEach(x=>x.classList.remove("active")); b.classList.add("active"); viewMode = parseInt(b.dataset.view, 10); rebuildChartGrid(); redrawChart(); });
@@ -666,7 +715,7 @@
     document.getElementById("prevBtn").onclick = () => loadChart(selectedIndex - 1, false);
     document.getElementById("openSyncBtn").onclick = () => { document.getElementById("wlTransferBox").value = JSON.stringify(allWatchlists); document.getElementById("ghTokenInput").value = localStorage.getItem(GH_TOKEN_KEY) || ""; document.getElementById("syncModal").classList.toggle("open"); };
     document.getElementById("copyWlBtn").onclick = () => { const t = document.getElementById("wlTransferBox"); t.select(); navigator.clipboard?.writeText(t.value); };
-    document.getElementById("importWlBtn").onclick = () => { try { allWatchlists = normalizeAllWL(JSON.parse(document.getElementById("wlTransferBox").value)); saveAllWL(true); renderTable(false); } catch(e){ alert("Invalid JSON"); } };
+    document.getElementById("importWlBtn").onclick = () => { try { allWatchlists = normalizeAllWL(JSON.parse(document.getElementById("wlTransferBox").value)); saveAllWL(true); renderTable(false); } catch { alert("Invalid JSON"); } };
     document.getElementById("saveGhTokenBtn").onclick = () => { localStorage.setItem(GH_TOKEN_KEY, document.getElementById("ghTokenInput").value.trim()); syncWatchlistsGitHub(); };
     document.getElementById("openIndModalBtn").onclick = () => document.getElementById("indModal").classList.toggle("open");
     document.getElementById("addIndBtn").onclick = () => { indicators.push({ type: "EMA", period: 10, color: "#ca8a04", enabled: true }); renderIndControls(); redrawChart(); };
