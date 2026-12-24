@@ -8,7 +8,9 @@
   "mf": {
     "monthly_rsi": [],
     "weekly_rsi": [],
-    "high_52w": [],
+    "high_52w": [
+      "120357"
+    ],
     "cm_macd": []
   },
   "us": {
