@@ -1,15 +1,21 @@
-name: Daily Multi-Market Screener Update
+name: Daily Screener Update
 
 on:
   schedule:
-    - cron: "30 17 * * 1-5" # NSE + MF post-close (~11:00 PM IST)
-    - cron: "30 22 * * 1-5" # US post-close (~4:00 AM IST)
+    # Runs daily at 12:30 PM UTC (6:00 PM IST)
+    - cron: "30 12 * * *"
   workflow_dispatch:
     inputs:
       market:
-        description: "Run all, nse+mf, or us"
-        required: false
+        description: "Which market to update"
+        required: true
         default: "all"
+        type: choice
+        options:
+          - all
+          - nse
+          - mf
+          - us
 
 permissions:
   contents: write
@@ -17,27 +23,37 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install requests pandas numpy yfinance
-      - run: |
-          MODE="${{ github.event.inputs.market || 'all' }}"
-          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ github.event.schedule }}" = "30 22 * * 1-5" ]; then
-            MODE="us"
-          elif [ "${{ github.event_name }}" = "schedule" ]; then
-            MODE="nse_mf"
+
+      - name: Install dependencies
+        run: pip install requests pandas numpy yfinance
+
+      - name: Run screeners
+        env:
+          MODE: ${{ github.event.inputs.market || 'all' }}
+        run: |
+          if [ "$MODE" = "all" ] || [ "$MODE" = "nse" ]; then
+            python screener.py
+          fi
+          if [ "$MODE" = "all" ] || [ "$MODE" = "mf" ]; then
+            python mf_screener.py
+          fi
+          if [ "$MODE" = "all" ] || [ "$MODE" = "us" ]; then
+            python us_screener.py
           fi
 
-          if [ "$MODE" = "us" ] || [ "$MODE" = "all" ]; then
-            [ -f us_screener.py ] && python us_screener.py || echo "us_screener.py missing"
-          fi
-          if [ "$MODE" = "nse_mf" ] || [ "$MODE" = "all" ]; then
-            [ -f screener.py ] && python screener.py || echo "screener.py missing"
-            [ -f mf_screener.py ] && python mf_screener.py || echo "mf_screener.py missing"
-          fi
       - name: Commit updated JSON snapshots
         run: |
           git config user.name "github-actions[bot]"
@@ -45,4 +61,8 @@ jobs:
           for f in data.json mf_data.json us_data.json; do
             [ -f "$f" ] && git add "$f"
           done
-          git diff --staged --quiet || (git commit -m "Update screener snapshots" && git push)
+          if ! git diff --staged --quiet; then
+            git commit -m "Update screener snapshots"
+            git pull --rebase --autostash origin main
+            git push origin main
+          fi
