@@ -12,9 +12,11 @@ import yfinance as yf
 DEFAULT_MIN_MCAP_M = 500.0
 DEFAULT_MAX_MCAP_M = 50000.0
 MIN_PRICE = 5.0
-BATCH_SIZE = 150
+BATCH_SIZE = 50
+MAX_FUND_CANDIDATES = 250
 IST = timezone(timedelta(hours=5, minutes=30))
 US_SYMBOLS_CACHE = "us_symbols.json"
+OUT_FILE = "us_data.json"
 
 
 def get_us_symbols():
@@ -61,7 +63,6 @@ def get_us_symbols():
             print(f"Loaded {len(cached)} US symbols from cache.")
             return cached
 
-    # Fallback core liquid universe
     return [
         "AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "AMD", "PLTR", "SOFI",
         "CRWD", "SNOW", "NET", "DDOG", "MDB", "COIN", "HOOD", "RKLB", "ASTS", "IONQ",
@@ -75,11 +76,35 @@ def resample_ohlc(df, rule):
     return df.resample(rule).agg(agg).dropna()
 
 
+def extract_symbol_df(raw, sym, is_single):
+    if raw is None or getattr(raw, "empty", True):
+        return None
+    if is_single:
+        sdf = raw.copy()
+        if isinstance(sdf.columns, pd.MultiIndex):
+            sdf.columns = sdf.columns.get_level_values(0)
+        return sdf.dropna(subset=["Close"])
+
+    if not isinstance(raw.columns, pd.MultiIndex):
+        return None
+    lvl0 = set(raw.columns.get_level_values(0))
+    lvl1 = set(raw.columns.get_level_values(1))
+    if sym in lvl0:
+        sdf = raw[sym].copy()
+    elif sym in lvl1:
+        sdf = raw.xs(sym, level=1, axis=1).copy()
+    else:
+        return None
+    if isinstance(sdf.columns, pd.MultiIndex):
+        sdf.columns = sdf.columns.get_level_values(0)
+    return sdf.dropna(subset=["Close"])
+
+
 def fetch_us_benchmark():
     """Fetch 5y daily/weekly/monthly benchmark maps (Russell 2000 / S&P 500)."""
     for ticker in ["^RUT", "^GSPC"]:
         try:
-            df = yf.download(ticker, period="5y", interval="1d", auto_adjust=True, progress=False)
+            df = yf.download(ticker, period="5y", interval="1d", auto_adjust=True, progress=False, threads=False)
             if df is None or df.empty or len(df) < 100:
                 continue
             if isinstance(df.columns, pd.MultiIndex):
@@ -169,40 +194,50 @@ def format_candles(df, limit=500):
 
 
 def fetch_us_fundamentals(sym):
+    t = yf.Ticker(sym)
+    info = {}
     try:
-        info = yf.Ticker(sym).info or {}
-        mcap_usd = info.get("marketCap")
-        if not mcap_usd:
-            return None
-        mcap_m = mcap_usd / 1e6
-        if mcap_m < DEFAULT_MIN_MCAP_M:
-            return None
+        info = t.info or {}
+    except Exception as e:
+        print(f"Fund .info failed for {sym}: {e}")
 
-        roe = info.get("returnOnEquity")
-        roe_pct = round(roe * 100, 2) if roe is not None else None
-        pb = info.get("priceToBook")
-        ps = info.get("priceToSalesTrailing12Months")
-        pe = info.get("trailingPE")
-        rev_g = info.get("revenueGrowth")
-        de = info.get("debtToEquity")
-        sector = info.get("sector") or "Other"
-        industry = info.get("industry") or sector
+    mcap_usd = info.get("marketCap")
+    if not mcap_usd:
+        try:
+            mcap_usd = getattr(t.fast_info, "market_cap", None)
+        except Exception:
+            mcap_usd = None
 
-        return {
-            "name": info.get("shortName") or sym,
-            "sector": sector,
-            "industry": industry,
-            "mcap_m": round(mcap_m, 1),
-            "pb": round(pb, 2) if pb and pb > 0 else None,
-            "roce": roe_pct,
-            "ps": round(ps, 2) if ps and ps > 0 else None,
-            "sales_growth": round(rev_g * 100, 2) if rev_g is not None else None,
-            "pe": round(pe, 2) if pe and pe > 0 else None,
-            "de": round(de / 100, 2) if de is not None else None,
-            "quarters": [],
-        }
-    except Exception:
+    if not mcap_usd:
         return None
+
+    mcap_m = float(mcap_usd) / 1e6
+    if mcap_m < DEFAULT_MIN_MCAP_M:
+        return None
+
+    roe = info.get("returnOnEquity")
+    roe_pct = round(roe * 100, 2) if isinstance(roe, (int, float)) else None
+    pb = info.get("priceToBook")
+    ps = info.get("priceToSalesTrailing12Months")
+    pe = info.get("trailingPE")
+    rev_g = info.get("revenueGrowth")
+    de = info.get("debtToEquity")
+    sector = info.get("sector") or "Other"
+    industry = info.get("industry") or sector
+
+    return {
+        "name": info.get("shortName") or sym,
+        "sector": sector,
+        "industry": industry,
+        "mcap_m": round(mcap_m, 1),
+        "pb": round(pb, 2) if isinstance(pb, (int, float)) and pb > 0 else None,
+        "roce": roe_pct,
+        "ps": round(ps, 2) if isinstance(ps, (int, float)) and ps > 0 else None,
+        "sales_growth": round(rev_g * 100, 2) if isinstance(rev_g, (int, float)) else None,
+        "pe": round(pe, 2) if isinstance(pe, (int, float)) and pe > 0 else None,
+        "de": round(de / 100, 2) if isinstance(de, (int, float)) else None,
+        "quarters": [],
+    }
 
 
 def score_and_rank(records):
@@ -232,21 +267,31 @@ def main():
 
     raw_dfs = {}
     candidates = set()
+    valid_bars = 0
 
     for i in range(0, len(symbols), BATCH_SIZE):
         batch = symbols[i : i + BATCH_SIZE]
         print(f"US batch {i // BATCH_SIZE + 1} ({len(batch)} tickers)...")
-        try:
-            raw = yf.download(batch, period="5y", interval="1d", group_by="ticker", auto_adjust=True, progress=False, threads=True)
-        except Exception as e:
-            print(f"Batch error: {e}")
-            continue
+        raw = None
+        for attempt in range(2):
+            try:
+                raw = yf.download(
+                    batch, period="5y", interval="1d", group_by="ticker",
+                    auto_adjust=True, progress=False, threads=False
+                )
+                if raw is not None and not raw.empty:
+                    break
+            except Exception as e:
+                print(f"Batch error (attempt {attempt + 1}): {e}")
+            time.sleep(1.5 * (attempt + 1))
 
+        is_single = len(batch) == 1
         for sym in batch:
             try:
-                sdf = raw[sym].dropna().copy() if len(batch) > 1 else raw.dropna().copy()
-                if len(sdf) < 200:
+                sdf = extract_symbol_df(raw, sym, is_single)
+                if sdf is None or len(sdf) < 200:
                     continue
+                valid_bars += 1
                 last_close = float(sdf["Close"].iloc[-1])
                 if last_close < MIN_PRICE:
                     continue
@@ -265,18 +310,23 @@ def main():
                 if near_monthly or near_weekly or near_52w or near_cm_macd:
                     candidates.add(sym)
                     raw_dfs[sym] = sdf
-            except Exception:
-                continue
+            except Exception as e:
+                print(f"Skip {sym}: {e}")
+        time.sleep(0.5)
 
-    print(f"Fetching fundamentals for {len(candidates)} US candidates...")
+    print(f"Valid OHLCV symbols: {valid_bars} | Candidates: {len(candidates)}")
+    cand_list = sorted(candidates)[:MAX_FUND_CANDIDATES]
+
     passed = {"monthly_rsi": [], "weekly_rsi": [], "high_52w": [], "cm_macd": []}
     tech_cache, fund_map = {}, {}
+    fund_ok = 0
 
-    for sym in sorted(candidates):
+    for sym in cand_list:
         f = fetch_us_fundamentals(sym)
         if not f:
-            time.sleep(0.08)
+            time.sleep(0.2)
             continue
+        fund_ok += 1
         sdf = raw_dfs[sym]
         last_close = float(sdf["Close"].iloc[-1])
         high_52w = float(sdf["High"].tail(252).max())
@@ -312,7 +362,7 @@ def main():
                 "candles_w": format_candles(w_df, 260),
                 "candles_m": format_candles(m_df, 120),
             }
-        time.sleep(0.1)
+        time.sleep(0.25)
 
     charts, screens_out = {}, {}
     for key, sym_list in passed.items():
@@ -325,15 +375,23 @@ def main():
                     charts[sym] = {"d": t["candles_d"], "w": t["candles_w"], "m": t["candles_m"]}
         screens_out[key] = score_and_rank(rows)
 
+    counts = {k: len(v) for k, v in screens_out.items()}
+    print(f"Fundamentals passed: {fund_ok} | Screen counts: {counts}")
+
+    if sum(counts.values()) == 0:
+        raise RuntimeError(f"All US screens empty ({counts}); preserving existing {OUT_FILE}.")
+
     payload = {
         "updated_at": datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST"),
         "benchmark": benchmark,
         "screens": screens_out,
         "charts": charts,
     }
-    with open("us_data.json", "w", encoding="utf-8") as f:
+    tmp_file = OUT_FILE + ".tmp"
+    with open(tmp_file, "w", encoding="utf-8") as f:
         json.dump(payload, f, separators=(",", ":"))
-    print("Saved us_data.json successfully.")
+    os.replace(tmp_file, OUT_FILE)
+    print(f"Saved {OUT_FILE} successfully.")
 
 
 if __name__ == "__main__":
