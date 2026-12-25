@@ -212,13 +212,13 @@
 
   <script>
     const MARKET_CFG = {
-      nse: { file: "./data.json", idKey: "symbol", groupKey: "industry", mcapKey: "mcap_cr", mcapLabel: "MCap (₹ Cr):", defaultMin: 500, defaultMax: "" },
-      mf:  { file: "./mf_data.json", idKey: "code", groupKey: "category", mcapKey: null, mcapLabel: "", defaultMin: "", defaultMax: "" },
-      us:  { file: "./us_data.json", idKey: "symbol", groupKey: "industry", mcapKey: "mcap_m", mcapLabel: "MCap ($ M):", defaultMin: 500, defaultMax: "" },
+      nse: { file: "./data.json", rawUrl: "https://raw.githubusercontent.com/Shivb01/nse-gems-screener/main/data.json", idKey: "symbol", groupKey: "industry", mcapKey: "mcap_cr", mcapLabel: "MCap (₹ Cr):", defaultMin: 500, defaultMax: "" },
+      mf:  { file: "./mf_data.json", rawUrl: "https://raw.githubusercontent.com/Shivb01/nse-gems-screener/main/mf_data.json", idKey: "code", groupKey: "category", mcapKey: null, mcapLabel: "", defaultMin: "", defaultMax: "" },
+      us:  { file: "./us_data.json", rawUrl: "https://raw.githubusercontent.com/Shivb01/nse-gems-screener/main/us_data.json", idKey: "symbol", groupKey: "industry", mcapKey: "mcap_m", mcapLabel: "MCap ($ M):", defaultMin: 500, defaultMax: "" },
     };
 
     const CACHE = { nse: null, mf: null, us: null };
-    const SNAPSHOT_CACHE_PREFIX = "mm_snapshot_v2_";
+    const SNAPSHOT_CACHE_PREFIX = "mm_snapshot_v3_";
     let activeMarket = "nse";
     let activeTab = "monthly_rsi";
     let activeTf = "d";
@@ -242,7 +242,7 @@
 
     try {
       Object.keys(localStorage)
-        .filter(k => k.startsWith("mm_snapshot_v1_") || k.startsWith("gh_pages_v1_"))
+        .filter(k => k.startsWith("mm_snapshot_v1_") || k.startsWith("mm_snapshot_v2_") || k.startsWith("gh_pages_v1_"))
         .forEach(k => localStorage.removeItem(k));
     } catch {}
 
@@ -256,6 +256,18 @@
       return { nse: cleanM(o.nse), mf: cleanM(o.mf), us: cleanM(o.us) };
     }
     let allWatchlists = normalizeAllWL(JSON.parse(localStorage.getItem(WL_KEY) || "{}"));
+
+    function screenCountSummary(payload) {
+      const s = payload?.screens;
+      if (!s || typeof s !== "object") return "no screens";
+      return Object.entries(s).map(([k, v]) => `${k}:${Array.isArray(v) ? v.length : 0}`).join(", ");
+    }
+
+    function hasAnyScreenRows(payload) {
+      const s = payload?.screens;
+      if (!s || typeof s !== "object") return false;
+      return Object.values(s).some(v => Array.isArray(v) && v.length > 0);
+    }
 
     function isValidMarketPayload(market, payload) {
       if (!payload || !payload.screens || typeof payload.screens !== "object") return false;
@@ -274,31 +286,38 @@
         const raw = localStorage.getItem(SNAPSHOT_CACHE_PREFIX + market);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        return isValidMarketPayload(market, parsed) ? parsed : null;
+        return isValidMarketPayload(market, parsed) && hasAnyScreenRows(parsed) ? parsed : null;
       } catch { return null; }
     }
 
     function writeCachedSnapshot(market, payload) {
+      if (!hasAnyScreenRows(payload)) return;
       try { localStorage.setItem(SNAPSHOT_CACHE_PREFIX + market, JSON.stringify(payload)); } catch {}
     }
 
-    async function fetchSnapshotWithRetry(file, market, retries = 1) {
-      let lastErr;
-      for (let attempt = 0; attempt <= retries; attempt++) {
+    async function fetchSnapshotWithRetry(cfg, market) {
+      const v = Date.now();
+      const urls = market === "us"
+        ? [`${cfg.rawUrl}?v=${v}`, `${cfg.file}?v=${v}`]
+        : [`${cfg.file}?v=${v}`, `${cfg.rawUrl}?v=${v}`];
+
+      let fallbackEmpty = null;
+      let lastErr = null;
+
+      for (const url of urls) {
         try {
-          const sep = file.includes("?") ? "&" : "?";
-          const url = `${file}${sep}v=${Math.floor(Date.now() / 60000)}`;
-          const res = await fetch(url, { cache: "default" });
+          const res = await fetch(url, { cache: "no-store" });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
           if (!isValidMarketPayload(market, json)) throw new Error(`Payload mismatch for ${market}`);
-          return json;
+          if (hasAnyScreenRows(json)) return json;
+          fallbackEmpty = json;
         } catch (err) {
           lastErr = err;
-          if (attempt < retries) await new Promise(r => setTimeout(r, 350));
         }
       }
-      throw lastErr;
+      if (fallbackEmpty) return fallbackEmpty;
+      throw lastErr || new Error(`Failed to load ${market}`);
     }
 
     async function syncWatchlistsGitHub() {
@@ -624,15 +643,21 @@
       if (!data) {
         currentRows = [];
         document.getElementById("groupFilterSelect").innerHTML = `<option value="">All (0)</option>`;
-        document.getElementById("tbody").innerHTML = `<tr><td colspan="9" style="text-align:left;padding:14px;">No valid snapshot loaded for ${activeMarket.toUpperCase()}.</td></tr>`;
+        document.getElementById("tbody").innerHTML = `<tr><td colspan="10" style="text-align:left;padding:14px;">No valid snapshot loaded for ${activeMarket.toUpperCase()}.</td></tr>`;
         clearChartDisplay(`No ${activeMarket.toUpperCase()} snapshot`, "Check file size / JSON schema");
         return;
       }
 
-      let rows = (data.screens[activeTab] || []).slice();
+      const rawScreenRows = Array.isArray(data.screens?.[activeTab]) ? data.screens[activeTab] : [];
+      let rows = rawScreenRows.slice();
+
       if (cfg.mcapKey) {
-        if (minMcap !== null && !Number.isNaN(minMcap)) rows = rows.filter(r => (r[cfg.mcapKey] ?? 0) >= minMcap);
-        if (maxMcap !== null && !Number.isNaN(maxMcap)) rows = rows.filter(r => (r[cfg.mcapKey] ?? 1e12) <= maxMcap);
+        if (minMcap !== null && !Number.isNaN(minMcap)) {
+          rows = rows.filter(r => r[cfg.mcapKey] == null || Number(r[cfg.mcapKey]) >= minMcap);
+        }
+        if (maxMcap !== null && !Number.isNaN(maxMcap)) {
+          rows = rows.filter(r => r[cfg.mcapKey] == null || Number(r[cfg.mcapKey]) <= maxMcap);
+        }
       }
 
       const sel = document.getElementById("groupFilterSelect");
@@ -650,8 +675,19 @@
       selectedIndex = rows.length ? (reset ? 0 : Math.min(selectedIndex, rows.length - 1)) : -1;
 
       if (!rows.length) {
-        document.getElementById("tbody").innerHTML = `<tr><td colspan="9" style="text-align:left;padding:14px;">0 rows match current filters (try clearing Min MCap).</td></tr>`;
-        clearChartDisplay("0 rows in screen", "Adjust filters or switch tab");
+        const summary = screenCountSummary(data);
+        document.getElementById("tbody").innerHTML = `
+          <tr><td colspan="10" style="text-align:left;padding:14px;">
+            <div>0 rows shown (tab <code>${activeTab}</code> has ${rawScreenRows.length} raw rows; file screens: ${summary}).</div>
+            <button id="resetUsFiltersInline" style="margin-top:8px;">Clear Min/Max MCap &amp; Watchlist</button>
+          </td></tr>`;
+        document.getElementById("resetUsFiltersInline")?.addEventListener("click", () => {
+          minMcap = null; maxMcap = null; groupFilter = ""; watchlistOnly = false;
+          document.getElementById("minMcapInput").value = "";
+          document.getElementById("maxMcapInput").value = "";
+          renderTable(true);
+        });
+        clearChartDisplay("0 rows in screen", summary);
         return;
       }
 
@@ -696,7 +732,7 @@
       document.getElementById("minMcapInput").value = cfg.defaultMin;
       document.getElementById("maxMcapInput").value = "";
 
-      const cached = (CACHE[m] && isValidMarketPayload(m, CACHE[m]) ? CACHE[m] : null) || readCachedSnapshot(m);
+      const cached = (CACHE[m] && isValidMarketPayload(m, CACHE[m]) && hasAnyScreenRows(CACHE[m]) ? CACHE[m] : null) || readCachedSnapshot(m);
       if (cached) {
         CACHE[m] = cached;
         document.getElementById("updated").textContent = `Updated: ${cached.updated_at} (syncing...)`;
@@ -709,7 +745,7 @@
       }
 
       try {
-        const fresh = await fetchSnapshotWithRetry(cfg.file, m);
+        const fresh = await fetchSnapshotWithRetry(cfg, m);
         CACHE[m] = fresh;
         writeCachedSnapshot(m, fresh);
         document.getElementById("updated").textContent = `Updated: ${fresh.updated_at}`;
@@ -718,8 +754,16 @@
         document.getElementById("updated").textContent = CACHE[m]
           ? `Updated: ${CACHE[m].updated_at} (cached)`
           : `Failed ${cfg.file}: ${err.message}`;
-        if (activeMarket === m && !CACHE[m]) { rebuildChartGrid(); renderTable(true); }
+        if (activeMarket === m) { rebuildChartGrid(); renderTable(true); }
       }
+    }
+
+    function setMobilePane(pane) {
+      const layout = document.getElementById("mainLayout");
+      layout.classList.toggle("mob-list", pane === "list");
+      layout.classList.toggle("mob-chart", pane === "chart");
+      document.getElementById("mobListBtn").classList.toggle("active", pane === "list");
+      document.getElementById("mobChartBtn").classList.toggle("active", pane === "chart");
     }
 
     document.querySelectorAll(".market-btn").forEach(b => b.onclick = () => switchMarket(b.dataset.market));
@@ -734,19 +778,38 @@
     document.querySelectorAll(".view-btn").forEach(b => b.onclick = () => { document.querySelectorAll(".view-btn").forEach(x=>x.classList.remove("active")); b.classList.add("active"); viewMode = parseInt(b.dataset.view, 10); rebuildChartGrid(); redrawChart(); });
     document.querySelectorAll(".tf-btn").forEach(b => b.onclick = () => { document.querySelectorAll(".tf-btn").forEach(x=>x.classList.remove("active")); b.classList.add("active"); activeTf = b.dataset.tf; rebuildChartGrid(); redrawChart(); });
     document.querySelectorAll(".zoom-btn").forEach(b => b.onclick = () => { document.querySelectorAll(".zoom-btn").forEach(x=>x.classList.remove("active")); b.classList.add("active"); zoomMode = b.dataset.zoom; redrawChart(); });
-    document.getElementById("fullChartsBtn").onclick = e => { fullCharts = !fullCharts; e.target.classList.toggle("active", fullCharts); rebuildChartGrid(); redrawChart(); };
-    document.getElementById("nextBtn").onclick = () => loadChart(selectedIndex + 1, false);
+    document.getElementById("fullChartsBtn").onclick = () => { fullCharts = !fullCharts; rebuildChartGrid(); redrawChart(); };
     document.getElementById("prevBtn").onclick = () => loadChart(selectedIndex - 1, false);
-    document.getElementById("openSyncBtn").onclick = () => { document.getElementById("wlTransferBox").value = JSON.stringify(allWatchlists); document.getElementById("ghTokenInput").value = localStorage.getItem(GH_TOKEN_KEY) || ""; document.getElementById("syncModal").classList.toggle("open"); };
-    document.getElementById("copyWlBtn").onclick = () => { const t = document.getElementById("wlTransferBox"); t.select(); navigator.clipboard?.writeText(t.value); };
-    document.getElementById("importWlBtn").onclick = () => { try { allWatchlists = normalizeAllWL(JSON.parse(document.getElementById("wlTransferBox").value)); saveAllWL(true); renderTable(false); } catch { alert("Invalid JSON"); } };
-    document.getElementById("saveGhTokenBtn").onclick = () => { localStorage.setItem(GH_TOKEN_KEY, document.getElementById("ghTokenInput").value.trim()); syncWatchlistsGitHub(); };
+    document.getElementById("nextBtn").onclick = () => loadChart(selectedIndex + 1, false);
     document.getElementById("openIndModalBtn").onclick = () => document.getElementById("indModal").classList.toggle("open");
-    document.getElementById("addIndBtn").onclick = () => { indicators.push({ type: "EMA", period: 10, color: "#ca8a04", enabled: true }); renderIndControls(); redrawChart(); };
+    document.getElementById("addIndBtn").onclick = () => { indicators.push({ type: "EMA", period: 100, color: "#f59e0b", enabled: true }); renderIndControls(); redrawChart(); };
     document.getElementById("resetIndBtn").onclick = () => { indicators = JSON.parse(JSON.stringify(DEFAULT_MA)); renderIndControls(); redrawChart(); };
-    window.setMobilePane = p => { document.getElementById("mainLayout").classList.toggle("mob-list", p==="list"); document.getElementById("mainLayout").classList.toggle("mob-chart", p==="chart"); document.getElementById("mobListBtn").classList.toggle("active", p==="list"); document.getElementById("mobChartBtn").classList.toggle("active", p==="chart"); if (p==="chart") redrawChart(); };
+    document.getElementById("openSyncBtn").onclick = () => {
+      document.getElementById("wlTransferBox").value = JSON.stringify(allWatchlists);
+      document.getElementById("ghTokenInput").value = localStorage.getItem(GH_TOKEN_KEY) || "";
+      document.getElementById("syncModal").classList.toggle("open");
+    };
+    document.getElementById("copyWlBtn").onclick = () => navigator.clipboard?.writeText(document.getElementById("wlTransferBox").value);
+    document.getElementById("importWlBtn").onclick = () => {
+      try {
+        allWatchlists = normalizeAllWL(JSON.parse(document.getElementById("wlTransferBox").value));
+        saveAllWL(true); renderTable(false);
+        document.getElementById("ghSyncStatus").textContent = "✓ Restored";
+      } catch { document.getElementById("ghSyncStatus").textContent = "Invalid JSON"; }
+    };
+    document.getElementById("saveGhTokenBtn").onclick = () => {
+      const tok = document.getElementById("ghTokenInput").value.trim();
+      if (tok) localStorage.setItem(GH_TOKEN_KEY, tok); else localStorage.removeItem(GH_TOKEN_KEY);
+      syncWatchlistsGitHub();
+    };
+    document.addEventListener("keydown", e => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (e.key === "ArrowUp") { e.preventDefault(); loadChart(selectedIndex + 1, false); }
+      if (e.key === "ArrowDown") { e.preventDefault(); loadChart(selectedIndex - 1, false); }
+    });
 
     renderIndControls();
+    rebuildChartGrid();
     switchMarket("nse");
   </script>
 </body>
