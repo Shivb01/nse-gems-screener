@@ -70,8 +70,16 @@ def resample_ohlc(df, rule):
 
 
 def fetch_smallcap_benchmark():
-    """Fetch 5y daily/weekly/monthly OHLC close map for Nifty Smallcap 100 index."""
-    for ticker in ["^CNXSC", "NIFTYSMLCAP100.NS", "^CRSLDX"]:
+    """Fetch 5y daily/weekly/monthly OHLC close map, preferring Nifty 500 / 400-class indexes."""
+    candidates = [
+        "^CRSLDX",         # Nifty 500
+        "^CNX500",         # Alternate Nifty 500 symbol
+        "^NSEMDCP100",     # Nifty Midcap 100
+        "^CNXSC",          # Nifty Smallcap 100
+        "NIFTYSMLCAP100.NS",
+        "^NSEI",           # Nifty 50 fallback
+    ]
+    for ticker in candidates:
         try:
             df = yf.download(ticker, period="5y", interval="1d", auto_adjust=True, progress=False)
             if df is None or df.empty or len(df) < 100:
@@ -84,7 +92,7 @@ def fetch_smallcap_benchmark():
             w_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in w_df.iterrows()}
             m_df = resample_ohlc(df, "ME")
             m_map = {idx.strftime("%Y-%m-%d"): round(float(r["Close"]), 2) for idx, r in m_df.iterrows()}
-            print(f"Loaded Smallcap benchmark ({ticker}): {len(d_map)} daily bars, {len(w_map)} weekly bars.")
+            print(f"Loaded NSE benchmark ({ticker}): {len(d_map)} daily bars, {len(w_map)} weekly bars.")
             return {"symbol": ticker, "d": d_map, "w": w_map, "m": m_map}
         except Exception as e:
             print(f"Benchmark fetch failed ({ticker}): {e}")
