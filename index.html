@@ -72,7 +72,7 @@
     .popover-modal.open { display: block; }
     .ind-row { display: grid; grid-template-columns: 22px 68px 64px 36px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
 
-    .q-tooltip { position: fixed; z-index: 999; pointer-events: none; background: #0b1220; border: 1px solid #475569; border-radius: 8px; padding: 9px 11px; min-width: 265px; box-shadow: 0 12px 28px rgba(0,0,0,0.65); font-size: 11.5px; display: none; }
+    .q-tooltip { position: fixed; z-index: 999; pointer-events: none; background: #0b1220; border: 1px solid #475569; border-radius: 8px; padding: 9px 11px; min-width: 280px; box-shadow: 0 12px 28px rgba(0,0,0,0.65); font-size: 11.5px; display: none; }
     .q-tooltip table { width: 100%; min-width: 0; border-collapse: collapse; margin-top: 5px; font-size: 11px; }
     .q-tooltip th, .q-tooltip td { padding: 3px 5px; border-bottom: 1px solid #1e293b; text-align: right; background: transparent; position: static; }
     .q-tooltip th:first-child, .q-tooltip td:first-child { text-align: left; }
@@ -106,7 +106,7 @@
       </div>
       <span id="updated" class="muted">Loading...</span>
     </div>
-    <div class="muted desktop-hint"><strong>▲ Up</strong> / <strong>▼ Down</strong> • Hover NSE ticker for 3Q metrics</div>
+    <div class="muted desktop-hint"><strong>▲ Up</strong> / <strong>▼ Down</strong> • Hover NSE ticker for past 3Q Rev Gr, EPS Gr &amp; Net Margin</div>
   </header>
 
   <div class="tabs">
@@ -330,9 +330,11 @@
     }
 
     const qTooltip = document.getElementById("qTooltip");
-    function fmtPct(v) {
-      if (v === null || v === undefined || Number.isNaN(Number(v))) return "-";
+    function fmtQMetric(v) {
+      if (v === null || v === undefined || v === "") return "-";
+      if (typeof v === "string") return `<span class="pos">${v}</span>`;
       const n = Number(v);
+      if (Number.isNaN(n)) return "-";
       return `<span class="${n > 0 ? "pos" : n < 0 ? "neg" : ""}">${n > 0 ? "+" : ""}${n.toFixed(1)}%</span>`;
     }
     function positionTooltip(e) {
@@ -351,9 +353,15 @@
         const show = (e) => {
           const qs = Array.isArray(row.quarters) ? row.quarters.slice(0, 3) : [];
           const body = qs.length
-            ? qs.map(q => `<tr><td>${q.q || "-"}</td><td>${fmtPct(q.rev_growth)}</td><td>${fmtPct(q.pat_growth)}</td><td>${fmtPct(q.net_margin)}</td></tr>`).join("")
+            ? qs.map(q => {
+                const rev = q.rev_g ?? q.rev_growth;
+                const eps = q.eps_g ?? q.pat_growth;
+                const margin = q.margin ?? q.net_margin;
+                const basis = q.basis ? ` (${q.basis})` : "";
+                return `<tr><td>${(q.q || "-") + basis}</td><td>${fmtQMetric(rev)}</td><td>${fmtQMetric(eps)}</td><td>${fmtQMetric(margin)}</td></tr>`;
+              }).join("")
             : `<tr><td colspan="4" style="text-align:left;color:#94a3b8;">No quarterly data in data.json</td></tr>`;
-          qTooltip.innerHTML = `<div><strong>${row.symbol}</strong> <span style="color:#94a3b8;">• Last 3 Quarters</span></div><table><thead><tr><th>Qtr</th><th>Rev Gr</th><th>PAT Gr</th><th>Net Margin</th></tr></thead><tbody>${body}</tbody></table>`;
+          qTooltip.innerHTML = `<div><strong>${row.symbol}</strong> <span style="color:#94a3b8;">• Past 3 Quarters</span></div><table><thead><tr><th>Qtr</th><th>Rev Gr</th><th>EPS Gr</th><th>Net Margin</th></tr></thead><tbody>${body}</tbody></table>`;
           qTooltip.style.display = "block";
           positionTooltip(e);
         };
