@@ -72,6 +72,13 @@
     .popover-modal.open { display: block; }
     .ind-row { display: grid; grid-template-columns: 22px 68px 64px 36px 1fr; gap: 6px; align-items: center; margin-bottom: 6px; }
 
+    .q-tooltip { position: fixed; z-index: 999; pointer-events: none; background: #0b1220; border: 1px solid #475569; border-radius: 8px; padding: 9px 11px; min-width: 265px; box-shadow: 0 12px 28px rgba(0,0,0,0.65); font-size: 11.5px; display: none; }
+    .q-tooltip table { width: 100%; min-width: 0; border-collapse: collapse; margin-top: 5px; font-size: 11px; }
+    .q-tooltip th, .q-tooltip td { padding: 3px 5px; border-bottom: 1px solid #1e293b; text-align: right; background: transparent; position: static; }
+    .q-tooltip th:first-child, .q-tooltip td:first-child { text-align: left; }
+    .pos { color: var(--green); font-weight: 600; }
+    .neg { color: var(--red); font-weight: 600; }
+
     @media (max-width: 960px) {
       .desktop-hint { display: none; }
       .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -88,6 +95,8 @@
   </style>
 </head>
 <body>
+  <div class="q-tooltip" id="qTooltip"></div>
+
   <header>
     <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
       <div class="market-switch">
@@ -97,7 +106,7 @@
       </div>
       <span id="updated" class="muted">Loading...</span>
     </div>
-    <div class="muted desktop-hint"><strong>▲ Up</strong> / <strong>▼ Down</strong> • MF candles derived from daily NAV • HA overlays compute on HA bars</div>
+    <div class="muted desktop-hint"><strong>▲ Up</strong> / <strong>▼ Down</strong> • Hover NSE ticker for 3Q metrics</div>
   </header>
 
   <div class="tabs">
@@ -171,7 +180,7 @@
         <div class="controls-row">
           <button id="prevBtn">▼ Prev</button>
           <button id="nextBtn">▲ Next</button>
-          <button id="haToggleBtn" title="Toggle Heikin-Ashi candles (overlays use HA bars)">HA: Off</button>
+          <button id="haToggleBtn">HA: Off</button>
           <button class="view-btn active" data-view="1">1 Chart</button>
           <button class="view-btn" data-view="2">2 (1D+1W)</button>
           <button class="view-btn" data-view="3">3 (1D+1W+1M)</button>
@@ -219,32 +228,13 @@
 
     const CACHE = { nse: null, mf: null, us: null };
     const SNAPSHOT_CACHE_PREFIX = "mm_snapshot_v3_";
-    let activeMarket = "nse";
-    let activeTab = "monthly_rsi";
-    let activeTf = "d";
-    let viewMode = 1;
-    let zoomMode = "short";
-    let fullCharts = false;
-    let heikinAshi = false;
-    let sortCol = "rank";
-    let sortAsc = true;
-    let watchlistOnly = false;
-    let groupFilter = "";
-    let minMcap = 500;
-    let maxMcap = null;
-    let selectedIndex = -1;
-    let currentRows = [];
-    let chartInstances = [];
+    let activeMarket = "nse", activeTab = "monthly_rsi", activeTf = "d", viewMode = 1, zoomMode = "short";
+    let fullCharts = false, heikinAshi = false, sortCol = "rank", sortAsc = true, watchlistOnly = false;
+    let groupFilter = "", minMcap = 500, maxMcap = null, selectedIndex = -1, currentRows = [], chartInstances = [];
 
     const WL_KEY = "multimarket_watchlists_v1";
     const GH_TOKEN_KEY = "nse_gems_gh_token_v1";
     const GH_REPO = "Shivb01/nse-gems-screener";
-
-    try {
-      Object.keys(localStorage)
-        .filter(k => k.startsWith("mm_snapshot_v1_") || k.startsWith("mm_snapshot_v2_") || k.startsWith("gh_pages_v1_"))
-        .forEach(k => localStorage.removeItem(k));
-    } catch {}
 
     function normalizeAllWL(raw) {
       const o = raw && typeof raw === "object" ? raw : {};
@@ -257,53 +247,37 @@
     }
     let allWatchlists = normalizeAllWL(JSON.parse(localStorage.getItem(WL_KEY) || "{}"));
 
-    function screenCountSummary(payload) {
-      const s = payload?.screens;
-      if (!s || typeof s !== "object") return "no screens";
-      return Object.entries(s).map(([k, v]) => `${k}:${Array.isArray(v) ? v.length : 0}`).join(", ");
-    }
-
     function hasAnyScreenRows(payload) {
       const s = payload?.screens;
-      if (!s || typeof s !== "object") return false;
-      return Object.values(s).some(v => Array.isArray(v) && v.length > 0);
+      return Boolean(s && typeof s === "object" && Object.values(s).some(v => Array.isArray(v) && v.length > 0));
     }
-
     function isValidMarketPayload(market, payload) {
       if (!payload || !payload.screens || typeof payload.screens !== "object") return false;
-      const sample =
-        payload.screens.monthly_rsi?.[0] ||
-        payload.screens.weekly_rsi?.[0] ||
-        payload.screens.high_52w?.[0] ||
-        payload.screens.cm_macd?.[0];
+      const sample = payload.screens.monthly_rsi?.[0] || payload.screens.weekly_rsi?.[0] || payload.screens.high_52w?.[0] || payload.screens.cm_macd?.[0];
       if (!sample) return true;
       if (market === "mf") return sample.code !== undefined || sample.nav !== undefined;
       return sample.symbol !== undefined && sample.code === undefined;
     }
-
     function readCachedSnapshot(market) {
       try {
-        const raw = localStorage.getItem(SNAPSHOT_CACHE_PREFIX + market);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
+        const parsed = JSON.parse(localStorage.getItem(SNAPSHOT_CACHE_PREFIX + market) || "null");
         return isValidMarketPayload(market, parsed) && hasAnyScreenRows(parsed) ? parsed : null;
       } catch { return null; }
     }
-
     function writeCachedSnapshot(market, payload) {
       if (!hasAnyScreenRows(payload)) return;
       try { localStorage.setItem(SNAPSHOT_CACHE_PREFIX + market, JSON.stringify(payload)); } catch {}
     }
+    function formatUpdatedLabel(market, payload) {
+      const bm = payload?.benchmark?.symbol;
+      const bmTag = (market === "nse" && bm) ? ` • BM: ${bm}` : "";
+      return `Updated: ${payload?.updated_at || "n/a"}${bmTag}`;
+    }
 
     async function fetchSnapshotWithRetry(cfg, market) {
       const v = Date.now();
-      const urls = market === "us"
-        ? [`${cfg.rawUrl}?v=${v}`, `${cfg.file}?v=${v}`]
-        : [`${cfg.file}?v=${v}`, `${cfg.rawUrl}?v=${v}`];
-
-      let fallbackEmpty = null;
-      let lastErr = null;
-
+      const urls = market === "us" ? [`${cfg.rawUrl}?v=${v}`, `${cfg.file}?v=${v}`] : [`${cfg.file}?v=${v}`, `${cfg.rawUrl}?v=${v}`];
+      let fallbackEmpty = null, lastErr = null;
       for (const url of urls) {
         try {
           const res = await fetch(url, { cache: "no-store" });
@@ -312,9 +286,7 @@
           if (!isValidMarketPayload(market, json)) throw new Error(`Payload mismatch for ${market}`);
           if (hasAnyScreenRows(json)) return json;
           fallbackEmpty = json;
-        } catch (err) {
-          lastErr = err;
-        }
+        } catch (err) { lastErr = err; }
       }
       if (fallbackEmpty) return fallbackEmpty;
       throw lastErr || new Error(`Failed to load ${market}`);
@@ -325,7 +297,6 @@
       if (!token) return;
       const st = document.getElementById("ghSyncStatus");
       try {
-        st.textContent = "Syncing watchlists.json...";
         const url = `https://api.github.com/repos/${GH_REPO}/contents/watchlists.json`;
         const headers = { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" };
         const g = await fetch(url + "?t=" + Date.now(), { headers });
@@ -335,7 +306,6 @@
         st.textContent = p.ok ? "✓ Synced to GitHub" : `Sync error (${p.status})`;
       } catch { st.textContent = "Sync failed"; }
     }
-
     function saveAllWL(sync = true) {
       allWatchlists = normalizeAllWL(allWatchlists);
       try { localStorage.setItem(WL_KEY, JSON.stringify(allWatchlists)); } catch {}
@@ -346,16 +316,12 @@
     function downloadFile(filename, content, mime) {
       const blob = new Blob([content], { type: mime });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = filename;
-      document.body.appendChild(a); a.click(); a.remove();
-      URL.revokeObjectURL(url);
+      const a = document.createElement("a"); a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
     }
-
     function exportCurrentList(format) {
       if (!currentRows.length) return alert("No rows to export.");
-      const stamp = new Date().toISOString().slice(0, 10);
-      const baseName = `${activeMarket}_${activeTab}_${stamp}`;
+      const baseName = `${activeMarket}_${activeTab}_${new Date().toISOString().slice(0, 10)}`;
       const cleanRows = currentRows.map(({ quarters, ...rest }) => rest);
       if (format === "json") return downloadFile(`${baseName}.json`, JSON.stringify(cleanRows, null, 2), "application/json");
       const cols = Object.keys(cleanRows[0]);
@@ -363,29 +329,57 @@
       downloadFile(`${baseName}.csv`, [cols.join(","), ...cleanRows.map(r => cols.map(c => esc(r[c])).join(","))].join("\n"), "text/csv;charset=utf-8;");
     }
 
-    function navSeriesToCandles(pts) {
-      if (!Array.isArray(pts) || !pts.length) return [];
-      return pts.map((p, i) => {
-        const close = Number(p.value);
-        const open = i === 0 ? close : Number(pts[i - 1].value);
-        return { time: p.time, open, high: Math.max(open, close), low: Math.min(open, close), close, volume: 0 };
+    const qTooltip = document.getElementById("qTooltip");
+    function fmtPct(v) {
+      if (v === null || v === undefined || Number.isNaN(Number(v))) return "-";
+      const n = Number(v);
+      return `<span class="${n > 0 ? "pos" : n < 0 ? "neg" : ""}">${n > 0 ? "+" : ""}${n.toFixed(1)}%</span>`;
+    }
+    function positionTooltip(e) {
+      const pad = 14, rect = qTooltip.getBoundingClientRect();
+      let x = e.clientX + pad, y = e.clientY + pad;
+      if (x + rect.width > window.innerWidth - 8) x = Math.max(8, e.clientX - rect.width - pad);
+      if (y + rect.height > window.innerHeight - 8) y = Math.max(8, e.clientY - rect.height - pad);
+      qTooltip.style.left = `${x}px`; qTooltip.style.top = `${y}px`;
+    }
+    function bindNseQuarterHover() {
+      if (activeMarket !== "nse") { qTooltip.style.display = "none"; return; }
+      document.querySelectorAll("#tbody tr[data-idx]").forEach(tr => {
+        const row = currentRows[Number(tr.dataset.idx)];
+        const symCell = tr.querySelector(".col-sym");
+        if (!row || !symCell) return;
+        const show = (e) => {
+          const qs = Array.isArray(row.quarters) ? row.quarters.slice(0, 3) : [];
+          const body = qs.length
+            ? qs.map(q => `<tr><td>${q.q || "-"}</td><td>${fmtPct(q.rev_growth)}</td><td>${fmtPct(q.pat_growth)}</td><td>${fmtPct(q.net_margin)}</td></tr>`).join("")
+            : `<tr><td colspan="4" style="text-align:left;color:#94a3b8;">No quarterly data in data.json</td></tr>`;
+          qTooltip.innerHTML = `<div><strong>${row.symbol}</strong> <span style="color:#94a3b8;">• Last 3 Quarters</span></div><table><thead><tr><th>Qtr</th><th>Rev Gr</th><th>PAT Gr</th><th>Net Margin</th></tr></thead><tbody>${body}</tbody></table>`;
+          qTooltip.style.display = "block";
+          positionTooltip(e);
+        };
+        symCell.addEventListener("mouseenter", show);
+        symCell.addEventListener("mousemove", positionTooltip);
+        symCell.addEventListener("mouseleave", () => { qTooltip.style.display = "none"; });
       });
     }
 
+    function navSeriesToCandles(pts) {
+      if (!Array.isArray(pts) || !pts.length) return [];
+      return pts.map((p, i) => {
+        const close = Number(p.value), open = i === 0 ? close : Number(pts[i - 1].value);
+        return { time: p.time, open, high: Math.max(open, close), low: Math.min(open, close), close, volume: 0 };
+      });
+    }
     function toHeikinAshi(bars) {
       if (!Array.isArray(bars) || !bars.length) return [];
-      const out = [];
-      let prevOpen = bars[0].open, prevClose = bars[0].close;
+      const out = []; let prevOpen = bars[0].open, prevClose = bars[0].close;
       for (let i = 0; i < bars.length; i++) {
-        const b = bars[i];
-        const haClose = (b.open + b.high + b.low + b.close) / 4;
-        const haOpen = i === 0 ? (b.open + b.close) / 2 : (prevOpen + prevClose) / 2;
+        const b = bars[i], haClose = (b.open + b.high + b.low + b.close) / 4, haOpen = i === 0 ? (b.open + b.close) / 2 : (prevOpen + prevClose) / 2;
         out.push({ time: b.time, open: +haOpen.toFixed(4), high: +Math.max(b.high, haOpen, haClose).toFixed(4), low: +Math.min(b.low, haOpen, haClose).toFixed(4), close: +haClose.toFixed(4), volume: b.volume ?? 0 });
         prevOpen = haOpen; prevClose = haClose;
       }
       return out;
     }
-
     function seriesClosePoints(bars) { return bars.map(b => ({ time: b.time, value: b.close ?? b.value })); }
 
     const DEFAULT_MA = [
@@ -393,8 +387,7 @@
       { type: "EMA", period: 50,  color: "#3b82f6", enabled: true },
       { type: "EMA", period: 20,  color: "#f472b6", enabled: true },
     ];
-    let indicators = JSON.parse(JSON.stringify(DEFAULT_MA));
-    let extraInd = { rsi: true, cm: true };
+    let indicators = JSON.parse(JSON.stringify(DEFAULT_MA)), extraInd = { rsi: true, cm: true };
 
     function computeSMA(pts, period) {
       const out = []; let sum = 0;
@@ -403,24 +396,20 @@
     }
     function computeEMA(pts, period) {
       if (pts.length < period) return [];
-      const k = 2 / (period + 1);
-      let sum = 0; for (let i = 0; i < period; i++) sum += pts[i].value;
-      let ema = sum / period;
-      const out = [{ time: pts[period - 1].time, value: +ema.toFixed(4) }];
+      const k = 2 / (period + 1); let sum = 0; for (let i = 0; i < period; i++) sum += pts[i].value;
+      let ema = sum / period; const out = [{ time: pts[period - 1].time, value: +ema.toFixed(4) }];
       for (let i = period; i < pts.length; i++) { ema = pts[i].value * k + ema * (1 - k); out.push({ time: pts[i].time, value: +ema.toFixed(4) }); }
       return out;
     }
     function computeRSI(pts, period = 14) {
       if (pts.length <= period) return pts.map(p => ({ time: p.time }));
-      const out = [{ time: pts[0].time }];
-      let g = 0, l = 0;
+      const out = [{ time: pts[0].time }]; let g = 0, l = 0;
       for (let i = 1; i <= period; i++) { const d = pts[i].value - pts[i - 1].value; if (d >= 0) g += d; else l -= d; if (i < period) out.push({ time: pts[i].time }); }
       let ag = g / period, al = l / period;
       out.push({ time: pts[period].time, value: +(al === 0 ? 100 : 100 - 100 / (1 + ag / al)).toFixed(2) });
       for (let i = period + 1; i < pts.length; i++) {
         const d = pts[i].value - pts[i - 1].value;
-        ag = (ag * (period - 1) + (d > 0 ? d : 0)) / period;
-        al = (al * (period - 1) + (d < 0 ? -d : 0)) / period;
+        ag = (ag * (period - 1) + (d > 0 ? d : 0)) / period; al = (al * (period - 1) + (d < 0 ? -d : 0)) / period;
         out.push({ time: pts[i].time, value: +(al === 0 ? 100 : 100 - 100 / (1 + ag / al)).toFixed(2) });
       }
       return out;
@@ -429,18 +418,17 @@
       if (!benchMap || !pts.length) return pts.map(p => ({ time: p.time }));
       const ratioPts = []; let lastB = null;
       for (let i = 0; i < pts.length; i++) { const t = pts[i].time; if (benchMap[t] > 0) lastB = benchMap[t]; if (lastB > 0) ratioPts.push({ time: t, value: pts[i].value / lastB }); }
-      const e20 = computeEMA(ratioPts, 20), e5 = computeEMA(e20, 5);
-      const e20Map = {}; e20.forEach(p => e20Map[p.time] = p.value);
-      const cmMap = {}; e5.forEach(p => { const diff = e20Map[p.time] - p.value; cmMap[p.time] = { time: p.time, value: diff, color: diff >= 0 ? "#38bdf8" : "#92400e" }; });
+      const e20 = computeEMA(ratioPts, 20), e5 = computeEMA(e20, 5), e20Map = {}, cmMap = {};
+      e20.forEach(p => e20Map[p.time] = p.value);
+      e5.forEach(p => { const diff = e20Map[p.time] - p.value; cmMap[p.time] = { time: p.time, value: diff, color: diff >= 0 ? "#38bdf8" : "#92400e" }; });
       return pts.map(p => cmMap[p.time] || { time: p.time });
     }
     function computeMACD(pts) {
-      const e12 = computeEMA(pts, 12), e26 = computeEMA(pts, 26);
-      const m12 = {}; e12.forEach(p => m12[p.time] = p.value);
-      const raw = [], mm = {};
+      const e12 = computeEMA(pts, 12), e26 = computeEMA(pts, 26), m12 = {}, raw = [], mm = {};
+      e12.forEach(p => m12[p.time] = p.value);
       e26.forEach(p => { if (m12[p.time] !== undefined) { const pt = { time: p.time, value: +(m12[p.time] - p.value).toFixed(4) }; raw.push(pt); mm[p.time] = pt; } });
-      const sigRaw = computeEMA(raw, 9), sm = {}; sigRaw.forEach(p => sm[p.time] = p);
-      const hm = {};
+      const sigRaw = computeEMA(raw, 9), sm = {}, hm = {};
+      sigRaw.forEach(p => sm[p.time] = p);
       raw.forEach(p => { if (sm[p.time] !== undefined) { const h = p.value - sm[p.time].value; hm[p.time] = { time: p.time, value: +h.toFixed(4), color: h >= 0 ? "rgba(34,197,94,0.45)" : "rgba(239,68,68,0.45)" }; } });
       return { macdLine: pts.map(p => mm[p.time] || { time: p.time }), sigLine: pts.map(p => sm[p.time] || { time: p.time }), hist: pts.map(p => hm[p.time] || { time: p.time }) };
     }
@@ -467,14 +455,8 @@
       document.getElementById("chartTitle").textContent = title;
       document.getElementById("chartMeta").textContent = meta;
       chartInstances.forEach(inst => {
-        inst.mainSeries.setData([]);
-        inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch {} });
-        inst.maSeries = [];
-        inst.rsiSeries?.setData([]);
-        inst.histSeries?.setData([]);
-        inst.macdSeries?.setData([]);
-        inst.sigSeries?.setData([]);
-        inst.cmSeries?.setData([]);
+        inst.mainSeries.setData([]); inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch {} }); inst.maSeries = [];
+        inst.rsiSeries?.setData([]); inst.histSeries?.setData([]); inst.macdSeries?.setData([]); inst.sigSeries?.setData([]); inst.cmSeries?.setData([]);
       });
     }
 
@@ -482,9 +464,7 @@
       chartInstances.forEach(c => { try { c.ro.disconnect(); c.chart.remove(); } catch{} try { c.rsiRo?.disconnect(); c.rsiChart?.remove(); } catch{} try { c.macdRo?.disconnect(); c.macdChart?.remove(); } catch{} });
       chartInstances = [];
       const layout = document.getElementById("mainLayout");
-      layout.classList.toggle("mode-2", viewMode === 2);
-      layout.classList.toggle("mode-3", viewMode === 3);
-      layout.classList.toggle("full-charts", fullCharts);
+      layout.classList.toggle("mode-2", viewMode === 2); layout.classList.toggle("mode-3", viewMode === 3); layout.classList.toggle("full-charts", fullCharts);
       document.getElementById("singleTfGroup").style.display = viewMode === 1 ? "inline-flex" : "none";
       const grid = document.getElementById("chartsGrid");
       grid.className = "charts-grid" + (viewMode === 2 ? " cols-2" : viewMode === 3 ? " cols-3" : "");
@@ -500,13 +480,7 @@
 
       panes.forEach((p, i) => {
         const el = document.getElementById(`chartCanvas_${i}`);
-        const chart = LightweightCharts.createChart(el, {
-          layout: { background: { color: "#0f172a" }, textColor: "#cbd5e1" },
-          grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
-          timeScale: { borderColor: "#334155", visible: !extraInd.rsi && !extraInd.cm },
-          rightPriceScale: { borderColor: "#334155", minimumWidth: 62 },
-          leftPriceScale: { visible: extraInd.cm, borderColor: "transparent", minimumWidth: 62, textColor: "transparent" },
-        });
+        const chart = LightweightCharts.createChart(el, { layout: { background: { color: "#0f172a" }, textColor: "#cbd5e1" }, grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } }, timeScale: { borderColor: "#334155", visible: !extraInd.rsi && !extraInd.cm }, rightPriceScale: { borderColor: "#334155", minimumWidth: 62 }, leftPriceScale: { visible: extraInd.cm, borderColor: "transparent", minimumWidth: 62, textColor: "transparent" } });
         const mainSeries = chart.addCandlestickSeries({ upColor: "#22c55e", downColor: "#ef4444", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#ef4444" });
         const ro = new ResizeObserver(() => { if (el.clientWidth > 0 && el.clientHeight > 0) chart.applyOptions({ width: el.clientWidth, height: el.clientHeight }); });
         ro.observe(el);
@@ -539,18 +513,15 @@
         chart.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(chart, r));
         rsiChart?.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(rsiChart, r));
         macdChart?.timeScale().subscribeVisibleLogicalRangeChange(r => syncAll(macdChart, r));
-
         chartInstances.push({ tf: p.tf, chart, mainSeries, maSeries: [], ro, rsiChart, rsiSeries, rsiRo, macdChart, macdSeries, sigSeries, histSeries, cmSeries, macdRo });
       });
     }
 
     function loadChart(index, switchMob = false) {
       const data = CACHE[activeMarket];
-      if (!data || !currentRows.length) return clearChartDisplay("No matching rows", "Try clearing MCap or group filters");
+      if (!data || !currentRows.length) return clearChartDisplay("No matching rows", "Try clearing filters");
       selectedIndex = Math.max(0, Math.min(index, currentRows.length - 1));
-      const row = currentRows[selectedIndex];
-      const cfg = MARKET_CFG[activeMarket];
-      const id = String(row[cfg.idKey]);
+      const row = currentRows[selectedIndex], cfg = MARKET_CFG[activeMarket], id = String(row[cfg.idKey]);
 
       document.getElementById("chartTitle").textContent = `#${row.rank} ${row.symbol || row.name}`;
       document.getElementById("chartMeta").textContent = `Score ${row.score ?? "-"} | ${row[cfg.groupKey] || ""}`;
@@ -566,13 +537,10 @@
         document.getElementById("extLink1").href = `https://www.valueresearchonline.com/search/?q=${q}`;
         document.getElementById("extLink2").href = `https://kuvera.in/explore/all-funds?search=${q}`;
       }
-
       if (switchMob && window.innerWidth <= 960) setMobilePane("chart");
 
       chartInstances.forEach((inst, i) => {
-        inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch{} });
-        inst.maSeries = [];
-
+        inst.maSeries.forEach(s => { try { inst.chart.removeSeries(s); } catch{} }); inst.maSeries = [];
         const rawSeries = (data.charts?.[id]?.[inst.tf]) || [];
         const baseBars = (rawSeries.length && rawSeries[0].open === undefined) ? navSeriesToCandles(rawSeries) : rawSeries;
         const bars = heikinAshi ? toHeikinAshi(baseBars) : baseBars;
@@ -580,8 +548,7 @@
 
         const closePts = seriesClosePoints(bars);
         if (inst.rsiSeries && closePts.length) {
-          const rsiData = computeRSI(closePts, 14);
-          inst.rsiSeries.setData(rsiData);
+          const rsiData = computeRSI(closePts, 14); inst.rsiSeries.setData(rsiData);
           const last = [...rsiData].reverse().find(p => p.value !== undefined);
           if (last) document.getElementById(`rsiVal_${i}`).textContent = `RSI(14): ${last.value}`;
         }
@@ -593,22 +560,18 @@
           const lastCm = [...cmData].reverse().find(p => p.value !== undefined);
           if (lastCm) document.getElementById(`cmVal_${i}`).innerHTML = `MACD + CM: <strong style="color:${lastCm.color}">${lastCm.value.toFixed(6)}</strong>`;
         }
-
         indicators.forEach(ind => {
           if (!ind.enabled || closePts.length < ind.period) return;
           const ma = ind.type === "SMA" ? computeSMA(closePts, ind.period) : computeEMA(closePts, ind.period);
           const line = inst.chart.addLineSeries({ color: ind.color, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false });
           line.setData(ma); inst.maSeries.push(line);
         });
-
         const total = bars.length;
         if (zoomMode === "all") inst.chart.timeScale().fitContent();
         else {
           const vis = { short: { d: 80, w: 38, m: 24 }, med: { d: 160, w: 75, m: 48 } }[zoomMode][inst.tf] || 80;
           const range = { from: Math.max(0, total - vis), to: total + 2 };
-          inst.chart.timeScale().setVisibleLogicalRange(range);
-          inst.rsiChart?.timeScale().setVisibleLogicalRange(range);
-          inst.macdChart?.timeScale().setVisibleLogicalRange(range);
+          inst.chart.timeScale().setVisibleLogicalRange(range); inst.rsiChart?.timeScale().setVisibleLogicalRange(range); inst.macdChart?.timeScale().setVisibleLogicalRange(range);
         }
       });
       document.querySelectorAll("#tbody tr").forEach((tr, i) => tr.classList.toggle("selected", i === selectedIndex));
@@ -616,50 +579,27 @@
 
     function renderHeaders() {
       if (activeMarket === "mf") {
-        document.getElementById("thead").innerHTML = `<tr>
-          <th class="col-rank" data-col="rank">#</th><th class="col-sym" data-col="name">Scheme</th><th class="col-ind" data-col="category">Category</th>
-          <th data-col="score">Score</th><th data-col="nav">NAV</th><th data-col="ret_1y">1Y%</th><th data-col="ret_3y">3Y%</th><th data-col="sharpe">Sharpe</th><th>WL</th>
-        </tr>`;
+        document.getElementById("thead").innerHTML = `<tr><th class="col-rank" data-col="rank">#</th><th class="col-sym" data-col="name">Scheme</th><th class="col-ind" data-col="category">Category</th><th data-col="score">Score</th><th data-col="nav">NAV</th><th data-col="ret_1y">1Y%</th><th data-col="ret_3y">3Y%</th><th data-col="sharpe">Sharpe</th><th>WL</th></tr>`;
       } else {
         const mHdr = activeMarket === "nse" ? "MCap (Cr)" : "MCap ($M)";
-        document.getElementById("thead").innerHTML = `<tr>
-          <th class="col-rank" data-col="rank">#</th><th class="col-sym" data-col="symbol">Symbol</th><th class="col-ind" data-col="industry">Industry</th>
-          <th data-col="score">Score</th><th data-col="cmp">CMP</th><th data-col="${MARKET_CFG[activeMarket].mcapKey}">${mHdr}</th>
-          <th data-col="pb">P/B</th><th data-col="roce">ROCE%</th><th data-col="down_pct">Down%</th><th>WL</th>
-        </tr>`;
+        document.getElementById("thead").innerHTML = `<tr><th class="col-rank" data-col="rank">#</th><th class="col-sym" data-col="symbol">Symbol</th><th class="col-ind" data-col="industry">Industry</th><th data-col="score">Score</th><th data-col="cmp">CMP</th><th data-col="${MARKET_CFG[activeMarket].mcapKey}">${mHdr}</th><th data-col="pb">P/B</th><th data-col="roce">ROCE%</th><th data-col="down_pct">Down%</th><th>WL</th></tr>`;
       }
-      document.querySelectorAll("th[data-col]").forEach(th => {
-        th.onclick = () => { const c = th.dataset.col; sortAsc = sortCol === c ? !sortAsc : true; sortCol = c; renderTable(false); };
-      });
+      document.querySelectorAll("th[data-col]").forEach(th => th.onclick = () => { const c = th.dataset.col; sortAsc = sortCol === c ? !sortAsc : true; sortCol = c; renderTable(false); });
     }
 
     function renderTable(reset = true) {
-      const data = CACHE[activeMarket];
-      const cfg = MARKET_CFG[activeMarket];
+      qTooltip.style.display = "none";
+      const data = CACHE[activeMarket], cfg = MARKET_CFG[activeMarket];
       renderHeaders();
       const wl = allWatchlists[activeMarket][activeTab] || [];
       document.getElementById("wlFilterBtn").textContent = watchlistOnly ? `Watchlist (${wl.length}) ✓` : `Watchlist (${wl.length})`;
+      if (!data) { currentRows = []; document.getElementById("tbody").innerHTML = ""; return; }
 
-      if (!data) {
-        currentRows = [];
-        document.getElementById("groupFilterSelect").innerHTML = `<option value="">All (0)</option>`;
-        document.getElementById("tbody").innerHTML = `<tr><td colspan="10" style="text-align:left;padding:14px;">No valid snapshot loaded for ${activeMarket.toUpperCase()}.</td></tr>`;
-        clearChartDisplay(`No ${activeMarket.toUpperCase()} snapshot`, "Check file size / JSON schema");
-        return;
-      }
-
-      const rawScreenRows = Array.isArray(data.screens?.[activeTab]) ? data.screens[activeTab] : [];
-      let rows = rawScreenRows.slice();
-
+      let rows = (Array.isArray(data.screens?.[activeTab]) ? data.screens[activeTab] : []).slice();
       if (cfg.mcapKey) {
-        if (minMcap !== null && !Number.isNaN(minMcap)) {
-          rows = rows.filter(r => r[cfg.mcapKey] == null || Number(r[cfg.mcapKey]) >= minMcap);
-        }
-        if (maxMcap !== null && !Number.isNaN(maxMcap)) {
-          rows = rows.filter(r => r[cfg.mcapKey] == null || Number(r[cfg.mcapKey]) <= maxMcap);
-        }
+        if (minMcap !== null && !Number.isNaN(minMcap)) rows = rows.filter(r => r[cfg.mcapKey] == null || Number(r[cfg.mcapKey]) >= minMcap);
+        if (maxMcap !== null && !Number.isNaN(maxMcap)) rows = rows.filter(r => r[cfg.mcapKey] == null || Number(r[cfg.mcapKey]) <= maxMcap);
       }
-
       const sel = document.getElementById("groupFilterSelect");
       const groups = [...new Set(rows.map(r => r[cfg.groupKey] || "Other"))].sort();
       sel.innerHTML = `<option value="">All (${rows.length})</option>` + groups.map(g => `<option value="${g}" ${g === groupFilter ? "selected" : ""}>${g}</option>`).join("");
@@ -674,46 +614,21 @@
       currentRows = rows;
       selectedIndex = rows.length ? (reset ? 0 : Math.min(selectedIndex, rows.length - 1)) : -1;
 
-      if (!rows.length) {
-        const summary = screenCountSummary(data);
-        document.getElementById("tbody").innerHTML = `
-          <tr><td colspan="10" style="text-align:left;padding:14px;">
-            <div>0 rows shown (tab <code>${activeTab}</code> has ${rawScreenRows.length} raw rows; file screens: ${summary}).</div>
-            <button id="resetUsFiltersInline" style="margin-top:8px;">Clear Min/Max MCap &amp; Watchlist</button>
-          </td></tr>`;
-        document.getElementById("resetUsFiltersInline")?.addEventListener("click", () => {
-          minMcap = null; maxMcap = null; groupFilter = ""; watchlistOnly = false;
-          document.getElementById("minMcapInput").value = "";
-          document.getElementById("maxMcapInput").value = "";
-          renderTable(true);
-        });
-        clearChartDisplay("0 rows in screen", summary);
-        return;
-      }
-
       document.getElementById("tbody").innerHTML = rows.map((r, i) => {
-        const id = String(r[cfg.idKey]);
-        const inWl = wl.includes(id.toUpperCase());
+        const id = String(r[cfg.idKey]), inWl = wl.includes(id.toUpperCase());
         if (activeMarket === "mf") {
-          return `<tr onclick="loadChart(${i},true)" class="${i===selectedIndex?'selected':''}">
-            <td class="col-rank">${r.rank}</td><td class="col-sym sym-link">${r.name}</td><td class="col-ind">${r.category}</td>
-            <td><strong>${r.score}</strong></td><td>${r.nav}</td><td>${r.ret_1y??'-'}</td><td>${r.ret_3y??'-'}</td><td>${r.sharpe??'-'}</td>
-            <td><button class="wl-btn ${inWl?'saved':''}" onclick="toggleWL('${id}',event)">${inWl?'✓':'+'}</button></td></tr>`;
+          return `<tr data-idx="${i}" onclick="loadChart(${i},true)" class="${i===selectedIndex?'selected':''}"><td class="col-rank">${r.rank}</td><td class="col-sym sym-link">${r.name}</td><td class="col-ind">${r.category}</td><td><strong>${r.score}</strong></td><td>${r.nav}</td><td>${r.ret_1y??'-'}</td><td>${r.ret_3y??'-'}</td><td>${r.sharpe??'-'}</td><td><button class="wl-btn ${inWl?'saved':''}" onclick="toggleWL('${id}',event)">${inWl?'✓':'+'}</button></td></tr>`;
         }
-        return `<tr onclick="loadChart(${i},true)" class="${i===selectedIndex?'selected':''}">
-          <td class="col-rank">${r.rank}</td><td class="col-sym sym-link">${r.symbol}</td><td class="col-ind">${r.industry}</td>
-          <td><strong>${r.score}</strong></td><td>${r.cmp}</td><td>${r[cfg.mcapKey]??'-'}</td><td>${r.pb??'-'}</td><td>${r.roce??'-'}</td><td>${r.down_pct}%</td>
-          <td><button class="wl-btn ${inWl?'saved':''}" onclick="toggleWL('${id}',event)">${inWl?'✓':'+'}</button></td></tr>`;
+        return `<tr data-idx="${i}" onclick="loadChart(${i},true)" class="${i===selectedIndex?'selected':''}"><td class="col-rank">${r.rank}</td><td class="col-sym sym-link">${r.symbol}</td><td class="col-ind">${r.industry}</td><td><strong>${r.score}</strong></td><td>${r.cmp}</td><td>${r[cfg.mcapKey]??'-'}</td><td>${r.pb??'-'}</td><td>${r.roce??'-'}</td><td>${r.down_pct}%</td><td><button class="wl-btn ${inWl?'saved':''}" onclick="toggleWL('${id}',event)">${inWl?'✓':'+'}</button></td></tr>`;
       }).join("");
 
+      bindNseQuarterHover();
       loadChart(selectedIndex, false);
     }
 
     window.toggleWL = (id, e) => {
       e.stopPropagation();
-      const key = String(id).toUpperCase();
-      const arr = allWatchlists[activeMarket][activeTab];
-      const idx = arr.indexOf(key);
+      const key = String(id).toUpperCase(), arr = allWatchlists[activeMarket][activeTab], idx = arr.indexOf(key);
       if (idx >= 0) arr.splice(idx, 1); else arr.push(key);
       saveAllWL(true); renderTable(false);
     };
@@ -722,22 +637,17 @@
       activeMarket = m;
       document.querySelectorAll(".market-btn").forEach(b => b.classList.toggle("active", b.dataset.market === m));
       const cfg = MARKET_CFG[m];
-      groupFilter = "";
-      currentRows = [];
-      selectedIndex = -1;
+      groupFilter = ""; currentRows = []; selectedIndex = -1;
       document.getElementById("mcapFilterWrap").style.display = cfg.mcapKey ? "inline-flex" : "none";
       document.getElementById("mcapUnitLabel").textContent = cfg.mcapLabel;
-      minMcap = cfg.defaultMin === "" ? null : Number(cfg.defaultMin);
-      maxMcap = null;
-      document.getElementById("minMcapInput").value = cfg.defaultMin;
-      document.getElementById("maxMcapInput").value = "";
+      minMcap = cfg.defaultMin === "" ? null : Number(cfg.defaultMin); maxMcap = null;
+      document.getElementById("minMcapInput").value = cfg.defaultMin; document.getElementById("maxMcapInput").value = "";
 
       const cached = (CACHE[m] && isValidMarketPayload(m, CACHE[m]) && hasAnyScreenRows(CACHE[m]) ? CACHE[m] : null) || readCachedSnapshot(m);
       if (cached) {
         CACHE[m] = cached;
-        document.getElementById("updated").textContent = `Updated: ${cached.updated_at} (syncing...)`;
-        rebuildChartGrid();
-        renderTable(true);
+        document.getElementById("updated").textContent = `${formatUpdatedLabel(m, cached)} (syncing...)`;
+        rebuildChartGrid(); renderTable(true);
       } else {
         document.getElementById("tbody").innerHTML = "";
         clearChartDisplay(`Loading ${m.toUpperCase()}...`, "");
@@ -746,24 +656,19 @@
 
       try {
         const fresh = await fetchSnapshotWithRetry(cfg, m);
-        CACHE[m] = fresh;
-        writeCachedSnapshot(m, fresh);
-        document.getElementById("updated").textContent = `Updated: ${fresh.updated_at}`;
+        CACHE[m] = fresh; writeCachedSnapshot(m, fresh);
+        document.getElementById("updated").textContent = formatUpdatedLabel(m, fresh);
         if (activeMarket === m) { rebuildChartGrid(); renderTable(true); }
       } catch (err) {
-        document.getElementById("updated").textContent = CACHE[m]
-          ? `Updated: ${CACHE[m].updated_at} (cached)`
-          : `Failed ${cfg.file}: ${err.message}`;
+        document.getElementById("updated").textContent = CACHE[m] ? `${formatUpdatedLabel(m, CACHE[m])} (cached)` : `Failed ${cfg.file}: ${err.message}`;
         if (activeMarket === m) { rebuildChartGrid(); renderTable(true); }
       }
     }
 
     function setMobilePane(pane) {
       const layout = document.getElementById("mainLayout");
-      layout.classList.toggle("mob-list", pane === "list");
-      layout.classList.toggle("mob-chart", pane === "chart");
-      document.getElementById("mobListBtn").classList.toggle("active", pane === "list");
-      document.getElementById("mobChartBtn").classList.toggle("active", pane === "chart");
+      layout.classList.toggle("mob-list", pane === "list"); layout.classList.toggle("mob-chart", pane === "chart");
+      document.getElementById("mobListBtn").classList.toggle("active", pane === "list"); document.getElementById("mobChartBtn").classList.toggle("active", pane === "chart");
     }
 
     document.querySelectorAll(".market-btn").forEach(b => b.onclick = () => switchMarket(b.dataset.market));
@@ -784,29 +689,11 @@
     document.getElementById("openIndModalBtn").onclick = () => document.getElementById("indModal").classList.toggle("open");
     document.getElementById("addIndBtn").onclick = () => { indicators.push({ type: "EMA", period: 100, color: "#f59e0b", enabled: true }); renderIndControls(); redrawChart(); };
     document.getElementById("resetIndBtn").onclick = () => { indicators = JSON.parse(JSON.stringify(DEFAULT_MA)); renderIndControls(); redrawChart(); };
-    document.getElementById("openSyncBtn").onclick = () => {
-      document.getElementById("wlTransferBox").value = JSON.stringify(allWatchlists);
-      document.getElementById("ghTokenInput").value = localStorage.getItem(GH_TOKEN_KEY) || "";
-      document.getElementById("syncModal").classList.toggle("open");
-    };
+    document.getElementById("openSyncBtn").onclick = () => { document.getElementById("wlTransferBox").value = JSON.stringify(allWatchlists); document.getElementById("ghTokenInput").value = localStorage.getItem(GH_TOKEN_KEY) || ""; document.getElementById("syncModal").classList.toggle("open"); };
     document.getElementById("copyWlBtn").onclick = () => navigator.clipboard?.writeText(document.getElementById("wlTransferBox").value);
-    document.getElementById("importWlBtn").onclick = () => {
-      try {
-        allWatchlists = normalizeAllWL(JSON.parse(document.getElementById("wlTransferBox").value));
-        saveAllWL(true); renderTable(false);
-        document.getElementById("ghSyncStatus").textContent = "✓ Restored";
-      } catch { document.getElementById("ghSyncStatus").textContent = "Invalid JSON"; }
-    };
-    document.getElementById("saveGhTokenBtn").onclick = () => {
-      const tok = document.getElementById("ghTokenInput").value.trim();
-      if (tok) localStorage.setItem(GH_TOKEN_KEY, tok); else localStorage.removeItem(GH_TOKEN_KEY);
-      syncWatchlistsGitHub();
-    };
-    document.addEventListener("keydown", e => {
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
-      if (e.key === "ArrowUp") { e.preventDefault(); loadChart(selectedIndex + 1, false); }
-      if (e.key === "ArrowDown") { e.preventDefault(); loadChart(selectedIndex - 1, false); }
-    });
+    document.getElementById("importWlBtn").onclick = () => { try { allWatchlists = normalizeAllWL(JSON.parse(document.getElementById("wlTransferBox").value)); saveAllWL(true); renderTable(false); document.getElementById("ghSyncStatus").textContent = "✓ Restored"; } catch { document.getElementById("ghSyncStatus").textContent = "Invalid JSON"; } };
+    document.getElementById("saveGhTokenBtn").onclick = () => { const tok = document.getElementById("ghTokenInput").value.trim(); if (tok) localStorage.setItem(GH_TOKEN_KEY, tok); else localStorage.removeItem(GH_TOKEN_KEY); syncWatchlistsGitHub(); };
+    document.addEventListener("keydown", e => { if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return; if (e.key === "ArrowUp") { e.preventDefault(); loadChart(selectedIndex + 1, false); } if (e.key === "ArrowDown") { e.preventDefault(); loadChart(selectedIndex - 1, false); } });
 
     renderIndControls();
     rebuildChartGrid();
