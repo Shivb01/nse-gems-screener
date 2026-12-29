@@ -1,20 +1,38 @@
 import io
 import json
+import math
 import os
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
-import math
-# ── Configuration ─────────────────────────────────────────────────────────────
+
+# ── Configuration (Hardcoded Market-Cap Rule) ────────────────────────────────
 MIN_MCAP_CR = 500
-MAX_MCAP_CR = 20000
+MAX_MCAP_CR = 50000
 MIN_PRICE = 20.0
 BATCH_SIZE = 150
 IST = timezone(timedelta(hours=5, minutes=30))
 SYMBOLS_CACHE_FILE = "nse_symbols.json"
+OUT_FILE = "data.json"
+
+
+def sanitize_json(obj):
+    """Recursively replace NaN/Inf floats with None so json.dump emits valid JSON."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, np.floating):
+        val = float(obj)
+        return val if math.isfinite(val) else None
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, dict):
+        return {k: sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [sanitize_json(v) for v in obj]
+    return obj
 
 
 def get_all_nse_symbols():
@@ -66,18 +84,18 @@ def get_all_nse_symbols():
 def resample_ohlc(df, rule):
     """Resample daily OHLCV into Weekly ('W-FRI') or Monthly ('ME') bars."""
     agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
-    return df.resample(rule).agg(agg).dropna()
+    return df.resample(rule).agg(agg).dropna(how="all")
 
 
-def fetch_smallcap_benchmark():
-    """Fetch 5y daily/weekly/monthly OHLC close map, preferring Nifty 500 / 400-class indexes."""
+def fetch_nse_benchmark():
+    """Fetch 5y daily/weekly/monthly OHLC close map, preferring Nifty 500 / broad NSE indexes."""
     candidates = [
-        "^CRSLDX",         # Nifty 500
-        "^CNX500",         # Alternate Nifty 500 symbol
-        "^NSEMDCP100",     # Nifty Midcap 100
-        "^CNXSC",          # Nifty Smallcap 100
+        "^CRSLDX",
+        "^CNX500",
+        "^NSEMDCP100",
+        "^CNXSC",
         "NIFTYSMLCAP100.NS",
-        "^NSEI",           # Nifty 50 fallback
+        "^NSEI",
     ]
     for ticker in candidates:
         try:
@@ -110,26 +128,25 @@ def append_today_bar_if_missing(sdf, ticker_obj):
         if last_bar_str >= today_str:
             return sdf
 
-        # Method 1: Fast 5-day history (Yahoo updates this faster than 5y)
         recent = ticker_obj.history(period="5d", interval="1d", auto_adjust=True)
         if recent is not None and not recent.empty:
             r_last_idx = pd.Timestamp(recent.index[-1])
             r_date_str = r_last_idx.strftime("%Y-%m-%d")
             if r_date_str > last_bar_str:
                 row = recent.iloc[-1]
-                new_idx = pd.Timestamp(r_date_str)
-                if sdf.index.tz is not None:
-                    new_idx = new_idx.tz_localize(sdf.index.tz)
-                sdf.loc[new_idx] = {
-                    "Open": float(row["Open"]),
-                    "High": float(row["High"]),
-                    "Low": float(row["Low"]),
-                    "Close": float(row["Close"]),
-                    "Volume": float(row["Volume"]),
-                }
-                return sdf.sort_index()
+                if pd.notna(row["Open"]) and pd.notna(row["High"]) and pd.notna(row["Low"]) and pd.notna(row["Close"]):
+                    new_idx = pd.Timestamp(r_date_str)
+                    if sdf.index.tz is not None:
+                        new_idx = new_idx.tz_localize(sdf.index.tz)
+                    sdf.loc[new_idx] = {
+                        "Open": float(row["Open"]),
+                        "High": float(row["High"]),
+                        "Low": float(row["Low"]),
+                        "Close": float(row["Close"]),
+                        "Volume": float(row["Volume"]) if pd.notna(row["Volume"]) else 0.0,
+                    }
+                    return sdf.sort_index()
 
-        # Method 2: Fallback to live fast_info quote
         fi = ticker_obj.fast_info
         last_p = fi.get("lastPrice") or fi.get("regularMarketPrice")
         open_p = fi.get("open") or last_p
@@ -138,18 +155,19 @@ def append_today_bar_if_missing(sdf, ticker_obj):
         vol = fi.get("lastVolume") or 0
         prev_close = float(sdf["Close"].iloc[-1])
 
-        if last_p and (abs(float(last_p) - prev_close) > 1e-4 or abs(float(open_p) - prev_close) > 1e-4):
-            new_idx = pd.Timestamp(today_str)
-            if sdf.index.tz is not None:
-                new_idx = new_idx.tz_localize(sdf.index.tz)
-            sdf.loc[new_idx] = {
-                "Open": float(open_p),
-                "High": float(max(high_p, open_p, last_p)),
-                "Low": float(min(low_p, open_p, last_p)),
-                "Close": float(last_p),
-                "Volume": float(vol),
-            }
-            sdf = sdf.sort_index()
+        if last_p and open_p and high_p and low_p:
+            if abs(float(last_p) - prev_close) > 1e-4 or abs(float(open_p) - prev_close) > 1e-4:
+                new_idx = pd.Timestamp(today_str)
+                if sdf.index.tz is not None:
+                    new_idx = new_idx.tz_localize(sdf.index.tz)
+                sdf.loc[new_idx] = {
+                    "Open": float(open_p),
+                    "High": float(max(high_p, open_p, last_p)),
+                    "Low": float(min(low_p, open_p, last_p)),
+                    "Close": float(last_p),
+                    "Volume": float(vol),
+                }
+                sdf = sdf.sort_index()
     except Exception:
         pass
     return sdf
@@ -214,31 +232,11 @@ def check_comp_mom_macd_cross(w_df, bench_w_map, lookback_weeks=5):
     d_norm = (aligned["diff"] - d_min) / (d_max - d_min)
     m_norm = (aligned["macd"] - m_min) / (m_max - m_min)
 
-    crossed_up = False
-    for k in range(-lookback_weeks, 0):
-        if (d_norm.iloc[k - 1] <= m_norm.iloc[k - 1]) and (d_norm.iloc[k] > m_norm.iloc[k]):
-            crossed_up = True
-            break
-
+    crossed_up = any(
+        (d_norm.iloc[k - 1] <= m_norm.iloc[k - 1]) and (d_norm.iloc[k] > m_norm.iloc[k])
+        for k in range(-lookback_weeks, 0)
+    )
     return bool(crossed_up), round(latest_diff, 6)
-
-
-
-
-def sanitize_json(obj):
-    """Recursively replace NaN/Inf floats with None so json.dump emits valid JSON."""
-    if isinstance(obj, float):
-        return obj if math.isfinite(obj) else None
-    if isinstance(obj, (np.floating,)):
-        val = float(obj)
-        return val if math.isfinite(val) else None
-    if isinstance(obj, (np.integer,)):
-        return int(obj)
-    if isinstance(obj, dict):
-        return {k: sanitize_json(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [sanitize_json(v) for v in obj]
-    return obj
 
 
 def format_candles(df, limit=500):
@@ -259,6 +257,7 @@ def format_candles(df, limit=500):
             "volume": vol,
         })
     return out
+
 
 def calc_growth(curr, base):
     """Compute % growth safely; flag loss-to-profit turnarounds."""
@@ -322,8 +321,8 @@ def extract_quarterly_metrics(ticker_obj):
         return []
 
 
-def fetch_fundamentals_and_refresh(ticker_ns, daily_df, check_max_mcap=True):
-    """Refresh today's candle if needed, then pull fundamentals + industry + past 3 quarters."""
+def fetch_fundamentals_and_refresh(ticker_ns, daily_df):
+    """Refresh today's candle if needed, enforce 500-50000 Cr MCap rule, and pull fundamentals."""
     try:
         t = yf.Ticker(ticker_ns)
         daily_df = append_today_bar_if_missing(daily_df, t)
@@ -332,18 +331,16 @@ def fetch_fundamentals_and_refresh(ticker_ns, daily_df, check_max_mcap=True):
         mcap_inr = info.get("marketCap")
         if not mcap_inr:
             return None, daily_df
-        mcap_cr = mcap_inr / 1e7
+        mcap_cr = float(mcap_inr) / 1e7
 
-        if mcap_cr < MIN_MCAP_CR:
-            return None, daily_df
-        if check_max_mcap and mcap_cr > MAX_MCAP_CR:
+        if mcap_cr < MIN_MCAP_CR or mcap_cr > MAX_MCAP_CR:
             return None, daily_df
 
         roce = info.get("returnOnEquity")
-        if roce is not None:
-            roce = round(roce * 100, 2)
-        if check_max_mcap and (roce is None or roce <= 0):
-            return None, daily_df
+        if roce is not None and math.isfinite(float(roce)):
+            roce = round(float(roce) * 100, 2)
+        else:
+            roce = None
 
         pb = info.get("priceToBook")
         ps = info.get("priceToSalesTrailing12Months")
@@ -359,12 +356,12 @@ def fetch_fundamentals_and_refresh(ticker_ns, daily_df, check_max_mcap=True):
             "sector": sector,
             "industry": industry,
             "mcap_cr": round(mcap_cr, 1),
-            "pb": round(pb, 2) if pb and pb > 0 else None,
+            "pb": round(pb, 2) if isinstance(pb, (int, float)) and pb > 0 else None,
             "roce": roce,
-            "ps": round(ps, 2) if ps and ps > 0 else None,
-            "sales_growth": round(rev_growth * 100, 2) if rev_growth is not None else None,
-            "pe": round(pe, 2) if pe and pe > 0 else None,
-            "de": round(de / 100, 2) if de is not None else None,
+            "ps": round(ps, 2) if isinstance(ps, (int, float)) and ps > 0 else None,
+            "sales_growth": round(rev_growth * 100, 2) if isinstance(rev_growth, (int, float)) else None,
+            "pe": round(pe, 2) if isinstance(pe, (int, float)) and pe > 0 else None,
+            "de": round(de / 100, 2) if isinstance(de, (int, float)) else None,
             "quarters": quarters,
         }, daily_df
     except Exception:
@@ -372,7 +369,7 @@ def fetch_fundamentals_and_refresh(ticker_ns, daily_df, check_max_mcap=True):
 
 
 def score_and_rank(records):
-    """Apply your exact weighted percentile ranking formula."""
+    """Apply weighted percentile ranking formula."""
     if not records:
         return []
     df = pd.DataFrame(records)
@@ -402,7 +399,7 @@ def score_and_rank(records):
 
 def main():
     symbols = get_all_nse_symbols()
-    benchmark = fetch_smallcap_benchmark()
+    benchmark = fetch_nse_benchmark()
 
     raw_dfs = {}
     candidates = set()
@@ -426,7 +423,7 @@ def main():
 
         for sym in batch:
             try:
-                sdf = raw[sym].dropna().copy() if len(batch) > 1 else raw.dropna().copy()
+                sdf = raw[sym].dropna(subset=["Close"]).copy() if len(batch) > 1 else raw.dropna(subset=["Close"]).copy()
                 if len(sdf) < 200:
                     continue
                 last_close = float(sdf["Close"].iloc[-1])
@@ -460,7 +457,7 @@ def main():
 
     for clean_sym in sorted(candidates):
         ticker_ns, sdf = raw_dfs[clean_sym]
-        f, sdf = fetch_fundamentals_and_refresh(ticker_ns, sdf, check_max_mcap=False)
+        f, sdf = fetch_fundamentals_and_refresh(ticker_ns, sdf)
         if not f:
             time.sleep(0.1)
             continue
@@ -471,17 +468,20 @@ def main():
 
         high_52w = float(sdf["High"].tail(252).max())
         down_pct = round(((high_52w - last_close) / high_52w) * 100, 2)
-        in_smallcap_band = (f["mcap_cr"] <= MAX_MCAP_CR) and (f["roce"] is not None and f["roce"] > 0)
+        in_mcap_band = (
+            MIN_MCAP_CR <= f["mcap_cr"] <= MAX_MCAP_CR
+            and (f["roce"] is not None and f["roce"] > 0)
+        )
 
-        hit_52w = in_smallcap_band and (last_close > (0.80 * high_52w))
+        hit_52w = in_mcap_band and (last_close > (0.80 * high_52w))
 
         w_df = resample_ohlc(sdf, "W-FRI")
         w_rsi = calc_rsi(w_df["Close"], 14)
-        hit_weekly = in_smallcap_band and (len(w_rsi) >= 2 and w_rsi.iloc[-1] > 60 and w_rsi.iloc[-2] <= 60)
+        hit_weekly = in_mcap_band and (len(w_rsi) >= 2 and w_rsi.iloc[-1] > 60 and w_rsi.iloc[-2] <= 60)
 
         m_df = resample_ohlc(sdf, "ME")
         m_rsi = calc_rsi(m_df["Close"], 14)
-        hit_monthly = in_smallcap_band and (len(m_rsi) >= 2 and m_rsi.iloc[-1] > 60 and m_rsi.iloc[-2] <= 60)
+        hit_monthly = in_mcap_band and (len(m_rsi) >= 2 and m_rsi.iloc[-1] > 60 and m_rsi.iloc[-2] <= 60)
 
         hit_cm_macd, cm_diff = check_comp_mom_macd_cross(w_df, benchmark["w"], lookback_weeks=5)
 
@@ -500,8 +500,8 @@ def main():
                 "symbol": clean_sym,
                 "cmp": round(last_close, 2),
                 "down_pct": down_pct,
-                "rsi_w": round(float(w_rsi.iloc[-1]), 1) if pd.notna(w_rsi.iloc[-1]) else None,
-                "rsi_m": round(float(m_rsi.iloc[-1]), 1) if pd.notna(m_rsi.iloc[-1]) else None,
+                "rsi_w": round(float(w_rsi.iloc[-1]), 1) if len(w_rsi) and pd.notna(w_rsi.iloc[-1]) else None,
+                "rsi_m": round(float(m_rsi.iloc[-1]), 1) if len(m_rsi) and pd.notna(m_rsi.iloc[-1]) else None,
                 "cm_diff": cm_diff,
                 "candles_d": format_candles(sdf, 500),
                 "candles_w": format_candles(w_df, 260),
@@ -534,6 +534,11 @@ def main():
                     }
         screens_out[key] = score_and_rank(rows)
 
+    counts = {k: len(v) for k, v in screens_out.items()}
+    print(f"NSE benchmark: {benchmark['symbol']} | Screen counts: {counts}")
+    if sum(counts.values()) == 0:
+        raise RuntimeError(f"All NSE screens empty ({counts}); preserving existing {OUT_FILE}.")
+
     payload = {
         "updated_at": datetime.now(IST).strftime("%d %b %Y, %I:%M %p IST"),
         "benchmark": benchmark,
@@ -542,11 +547,11 @@ def main():
     }
 
     clean_payload = sanitize_json(payload)
-    tmp_path = "data.json.tmp"
+    tmp_path = OUT_FILE + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(clean_payload, f, separators=(",", ":"), allow_nan=False)
-    os.replace(tmp_path, "data.json")
-    print("Saved data.json successfully.")
+    os.replace(tmp_path, OUT_FILE)
+    print(f"Saved {OUT_FILE} successfully.")
 
 
 if __name__ == "__main__":
