@@ -115,8 +115,8 @@
     <button class="tab-btn" data-tab="high_52w">3. Near 52W High</button>
     <button class="tab-btn" data-tab="cm_macd">4. Comp Mom × MACD</button>
 
-    <span class="mcap-box" id="mcapFilterWrap">
-      <span id="mcapUnitLabel">MCap (₹ Cr):</span>
+    <span class="mcap-box" id="mcapFilterWrap" style="display:none;">
+      <span id="mcapUnitLabel">MCap ($ M):</span>
       <input type="number" id="minMcapInput" placeholder="Min" min="0" step="100" />
       <span>–</span>
       <input type="number" id="maxMcapInput" placeholder="Max" min="0" step="500" />
@@ -221,7 +221,7 @@
 
   <script>
     const MARKET_CFG = {
-      nse: { file: "./data.json", rawUrl: "https://raw.githubusercontent.com/Shivb01/nse-gems-screener/main/data.json", idKey: "symbol", groupKey: "industry", mcapKey: "mcap_cr", mcapLabel: "MCap (₹ Cr):", defaultMin: 500, defaultMax: "" },
+      nse: { file: "./data.json", rawUrl: "https://raw.githubusercontent.com/Shivb01/nse-gems-screener/main/data.json", idKey: "symbol", groupKey: "industry", mcapKey: null, mcapLabel: "", defaultMin: "", defaultMax: "" },
       mf:  { file: "./mf_data.json", rawUrl: "https://raw.githubusercontent.com/Shivb01/nse-gems-screener/main/mf_data.json", idKey: "code", groupKey: "category", mcapKey: null, mcapLabel: "", defaultMin: "", defaultMax: "" },
       us:  { file: "./us_data.json", rawUrl: "https://raw.githubusercontent.com/Shivb01/nse-gems-screener/main/us_data.json", idKey: "symbol", groupKey: "industry", mcapKey: "mcap_m", mcapLabel: "MCap ($ M):", defaultMin: 500, defaultMax: "" },
     };
@@ -230,7 +230,7 @@
     const SNAPSHOT_CACHE_PREFIX = "mm_snapshot_v3_";
     let activeMarket = "nse", activeTab = "monthly_rsi", activeTf = "d", viewMode = 1, zoomMode = "short";
     let fullCharts = false, heikinAshi = false, sortCol = "rank", sortAsc = true, watchlistOnly = false;
-    let groupFilter = "", minMcap = 500, maxMcap = null, selectedIndex = -1, currentRows = [], chartInstances = [];
+    let groupFilter = "", minMcap = null, maxMcap = null, selectedIndex = -1, currentRows = [], chartInstances = [];
 
     const WL_KEY = "multimarket_watchlists_v1";
     const GH_TOKEN_KEY = "nse_gems_gh_token_v1";
@@ -588,9 +588,10 @@
     function renderHeaders() {
       if (activeMarket === "mf") {
         document.getElementById("thead").innerHTML = `<tr><th class="col-rank" data-col="rank">#</th><th class="col-sym" data-col="name">Scheme</th><th class="col-ind" data-col="category">Category</th><th data-col="score">Score</th><th data-col="nav">NAV</th><th data-col="ret_1y">1Y%</th><th data-col="ret_3y">3Y%</th><th data-col="sharpe">Sharpe</th><th>WL</th></tr>`;
+      } else if (activeMarket === "nse") {
+        document.getElementById("thead").innerHTML = `<tr><th class="col-rank" data-col="rank">#</th><th class="col-sym" data-col="symbol">Symbol</th><th class="col-ind" data-col="industry">Industry</th><th data-col="score">Score</th><th data-col="cmp">CMP</th><th data-col="mcap_cr">MCap (Cr)</th><th data-col="pb">P/B</th><th data-col="roce">ROCE%</th><th data-col="down_pct">Down%</th><th>WL</th></tr>`;
       } else {
-        const mHdr = activeMarket === "nse" ? "MCap (Cr)" : "MCap ($M)";
-        document.getElementById("thead").innerHTML = `<tr><th class="col-rank" data-col="rank">#</th><th class="col-sym" data-col="symbol">Symbol</th><th class="col-ind" data-col="industry">Industry</th><th data-col="score">Score</th><th data-col="cmp">CMP</th><th data-col="${MARKET_CFG[activeMarket].mcapKey}">${mHdr}</th><th data-col="pb">P/B</th><th data-col="roce">ROCE%</th><th data-col="down_pct">Down%</th><th>WL</th></tr>`;
+        document.getElementById("thead").innerHTML = `<tr><th class="col-rank" data-col="rank">#</th><th class="col-sym" data-col="symbol">Symbol</th><th class="col-ind" data-col="industry">Industry</th><th data-col="score">Score</th><th data-col="cmp">CMP</th><th data-col="mcap_m">MCap ($M)</th><th data-col="pb">P/B</th><th data-col="roce">ROCE%</th><th data-col="down_pct">Down%</th><th>WL</th></tr>`;
       }
       document.querySelectorAll("th[data-col]").forEach(th => th.onclick = () => { const c = th.dataset.col; sortAsc = sortCol === c ? !sortAsc : true; sortCol = c; renderTable(false); });
     }
@@ -627,7 +628,8 @@
         if (activeMarket === "mf") {
           return `<tr data-idx="${i}" onclick="loadChart(${i},true)" class="${i===selectedIndex?'selected':''}"><td class="col-rank">${r.rank}</td><td class="col-sym sym-link">${r.name}</td><td class="col-ind">${r.category}</td><td><strong>${r.score}</strong></td><td>${r.nav}</td><td>${r.ret_1y??'-'}</td><td>${r.ret_3y??'-'}</td><td>${r.sharpe??'-'}</td><td><button class="wl-btn ${inWl?'saved':''}" onclick="toggleWL('${id}',event)">${inWl?'✓':'+'}</button></td></tr>`;
         }
-        return `<tr data-idx="${i}" onclick="loadChart(${i},true)" class="${i===selectedIndex?'selected':''}"><td class="col-rank">${r.rank}</td><td class="col-sym sym-link">${r.symbol}</td><td class="col-ind">${r.industry}</td><td><strong>${r.score}</strong></td><td>${r.cmp}</td><td>${r[cfg.mcapKey]??'-'}</td><td>${r.pb??'-'}</td><td>${r.roce??'-'}</td><td>${r.down_pct}%</td><td><button class="wl-btn ${inWl?'saved':''}" onclick="toggleWL('${id}',event)">${inWl?'✓':'+'}</button></td></tr>`;
+        const mcapVal = activeMarket === "nse" ? r.mcap_cr : r.mcap_m;
+        return `<tr data-idx="${i}" onclick="loadChart(${i},true)" class="${i===selectedIndex?'selected':''}"><td class="col-rank">${r.rank}</td><td class="col-sym sym-link">${r.symbol}</td><td class="col-ind">${r.industry}</td><td><strong>${r.score}</strong></td><td>${r.cmp}</td><td>${mcapVal??'-'}</td><td>${r.pb??'-'}</td><td>${r.roce??'-'}</td><td>${r.down_pct}%</td><td><button class="wl-btn ${inWl?'saved':''}" onclick="toggleWL('${id}',event)">${inWl?'✓':'+'}</button></td></tr>`;
       }).join("");
 
       bindNseQuarterHover();
