@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
-
+import math
 # ── Configuration ─────────────────────────────────────────────────────────────
 MIN_MCAP_CR = 500
 MAX_MCAP_CR = 20000
@@ -223,22 +223,42 @@ def check_comp_mom_macd_cross(w_df, bench_w_map, lookback_weeks=5):
     return bool(crossed_up), round(latest_diff, 6)
 
 
+
+
+def sanitize_json(obj):
+    """Recursively replace NaN/Inf floats with None so json.dump emits valid JSON."""
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, (np.floating,)):
+        val = float(obj)
+        return val if math.isfinite(val) else None
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, dict):
+        return {k: sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [sanitize_json(v) for v in obj]
+    return obj
+
+
 def format_candles(df, limit=500):
-    """Convert OHLCV dataframe into Lightweight Charts JSON format."""
+    """Convert OHLCV dataframe into Lightweight Charts JSON format, skipping NaN OHLC bars."""
     sub = df.tail(limit)
     out = []
     for idx, row in sub.iterrows():
+        o, h, l, c = row["Open"], row["High"], row["Low"], row["Close"]
+        if not (pd.notna(o) and pd.notna(h) and pd.notna(l) and pd.notna(c)):
+            continue
         vol = int(row["Volume"]) if ("Volume" in row and pd.notna(row["Volume"])) else 0
         out.append({
             "time": idx.strftime("%Y-%m-%d"),
-            "open": round(float(row["Open"]), 2),
-            "high": round(float(row["High"]), 2),
-            "low": round(float(row["Low"]), 2),
-            "close": round(float(row["Close"]), 2),
+            "open": round(float(o), 2),
+            "high": round(float(h), 2),
+            "low": round(float(l), 2),
+            "close": round(float(c), 2),
             "volume": vol,
         })
     return out
-
 
 def calc_growth(curr, base):
     """Compute % growth safely; flag loss-to-profit turnarounds."""
@@ -521,8 +541,11 @@ def main():
         "charts": charts,
     }
 
-    with open("data.json", "w", encoding="utf-8") as f:
-        json.dump(payload, f, separators=(",", ":"))
+    clean_payload = sanitize_json(payload)
+    tmp_path = "data.json.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(clean_payload, f, separators=(",", ":"), allow_nan=False)
+    os.replace(tmp_path, "data.json")
     print("Saved data.json successfully.")
 
 
